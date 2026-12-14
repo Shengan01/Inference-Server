@@ -232,3 +232,15 @@ async def test_healing_does_not_load_next_to_a_draining_engine_that_holds_the_me
     fake.drain_s = 0.5
     res = await ex.restore_lkg(reason="test")
     assert res.success and "unload_stuck" not in res.details["timings_s"], res.to_dict()
+
+
+async def test_deploying_new_weights_is_verified_and_rolls_back_to_the_previous_weights(env):
+    fake, store, ex = env
+    await ex.bootstrap()
+    res = await ex.apply(EngineConfig(32, 0.4), reason="deploy", model="/m/weights/ft")
+    assert res.success and fake.loaded["model"] == "/m/weights/ft"
+    assert store.read_lkg()["model"] == "/m/weights/ft"
+    fake.bad_models = {"/m/weights/broken"}
+    res = await ex.apply(EngineConfig(32, 0.4), reason="deploy", model="/m/weights/broken")
+    assert not res.success and res.rolled_back and res.rollback_ok
+    assert fake.loaded["model"] == "/m/weights/ft" and store.read()["model"] == "/m/weights/ft"

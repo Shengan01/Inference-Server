@@ -28,6 +28,7 @@ class FakeTriton:
         self.model_json_path = model_json_path
         self.loaded: Optional[dict] = None  # the model.json the running engine was loaded with
         self.bad_seqs: Set[int] = set()
+        self.bad_models: Set[str] = set()  # weights that fail to load
         self.load_hangs = False
         self.generate_fails = False
         self.unload_fails = False
@@ -105,7 +106,7 @@ class FakeTriton:
                         self.loading = False
                 with open(self.model_json_path) as f:
                     doc = json.load(f)
-                if doc["max_num_seqs"] in self.bad_seqs or \
+                if doc["max_num_seqs"] in self.bad_seqs or doc.get("model") in self.bad_models or \
                         self.other_used + doc["gpu_memory_utilization"] * TOTAL > TOTAL:
                     self.loaded = None
                     return httpx.Response(400, json={"error": "failed to load 'finance-qwen': CUDA out of memory"})

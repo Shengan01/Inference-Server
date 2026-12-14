@@ -129,14 +129,17 @@ class Executor:
                 logger.warning(f"bootstrap: running model not verified: {e}")
                 return False
 
-    async def apply(self, cfg: EngineConfig, reason: str) -> ApplyResult:
+    async def apply(self, cfg: EngineConfig, reason: str, model: Optional[str] = None) -> ApplyResult:
+        """Change the engine config and, with `model`, the weights it serves (a path inside the model
+        repository). Either way the change is verified, and a failure restores the last known good
+        model.json, which includes the previous weights path."""
         t0 = time.monotonic()
         try:
             cfg.validate()
         except ValueError as e:
             return ApplyResult(False, "validate", str(e), reason=reason, requested=asdict(cfg))
         async with self.lock:
-            res = await self._apply_locked(cfg, reason)
+            res = await self._apply_locked(cfg, reason, model)
         res.duration_s = round(time.monotonic() - t0, 3)
         logger.info(f"apply result: {res.to_dict()}")
         return res
@@ -159,7 +162,7 @@ class Executor:
 
     # ---------- the change ----------
 
-    async def _apply_locked(self, cfg: EngineConfig, reason: str) -> ApplyResult:
+    async def _apply_locked(self, cfg: EngineConfig, reason: str, model: Optional[str] = None) -> ApplyResult:
         res = ApplyResult(False, "read", "", reason=reason, requested=asdict(cfg))
         self._t0, self._marks = time.monotonic(), {}
         res.details["timings_s"] = self._marks
@@ -191,6 +194,9 @@ class Executor:
 
         rollback_doc = self.store.read_lkg() or current
         new_doc = cfg.apply_to(current)
+        if model:
+            new_doc["model"] = model
+            res.details["model"] = {"previous": current.get("model"), "requested": model}
 
         # 2. Unload. A failure here leaves the old engine as it is; nothing was written.
         res.stage = "unload"
