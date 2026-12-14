@@ -60,12 +60,32 @@ scripts/engine_up.sh up
 
 ## Phase 3: Model pipeline and evaluation
 
-- [ ] 3.0 Timeboxed spike: newer Triton vLLM image (signals, `model.json`, downtime, compressed-tensors). Decide A or B.
-- [ ] 3.1 Rebuild the training env (pinned, `training/requirements.lock`).
-- [ ] 3.2 `scripts/pipeline.sh train|merge|quantize|eval|package|deploy|all`, with config in `training/pipeline.yaml`.
-- [ ] 3.3 Evaluation through Triton on the held-out `validation` split: base versus fine-tuned,
-      accuracy and macro-F1, with confusion matrices → `results/eval.json`. Existing adapter first, then a full run.
-- [ ] 3.4 Deploy the fine-tuned model through the Executor (verified, with rollback).
+- [x] 3.0 Timeboxed spike: newer Triton vLLM image. **Skipped** (deviation): the GPTQ export loads
+      in the current image on the `gptq_marlin` kernel, so option A stands.
+- [x] 3.1 Pinned environments: `training/requirements-train.lock` and `training/requirements-quant.lock`
+      (two, not one: GPTQModel 7.14 needs `tokenicer==0.0.30`). `scripts/pipeline.sh setup` rebuilds both.
+- [x] 3.2 `scripts/pipeline.sh setup|train|merge|quantize|package|deploy|eval|eval-base|compare|all`,
+      config in `training/pipeline.yaml` (seed, dataset and model revisions pinned).
+- [x] 3.3 Evaluation through Triton on the held-out `validation` split → `results/eval.json` and
+      `results/eval/*.json` (outputs, confusion matrices, bootstrap CIs). Existing adapter first, then a full run.
+- [x] 3.4 Deploy through the Executor (`apply(..., model=path)`), verified, with rollback to the previous weights.
+
+Results (details and caveats in SPEC §8): fine-tuned GPTQ INT4 accuracy 0.899 / macro-F1 0.867 against
+the stock base 0.172 / 0.113 (+0.727 accuracy, 95% CI 0.707 to 0.747). INT4 costs nothing measurable
+against fp16. The existing adapter is worse than base. Training is byte-reproducible; INT4 serving
+changes about 2.5% of answers between runs.
+
+Reproduce:
+
+```bash
+scripts/pipeline.sh setup                     # once
+scripts/engine_up.sh up                       # Docker engine harness
+scripts/pipeline.sh eval-base                 # reference: stock base model
+scripts/pipeline.sh all                       # train, merge, quantize, package, eval, compare
+.venv-agent/bin/pytest -q tests/test_sentiment.py tests/test_package.py tests/test_executor.py
+```
+
+Not done: copying new weights to the cluster's model volume (deployment was tested on the Docker harness only).
 
 ## Phase 4: Q-learning, LLM policy, comparison
 

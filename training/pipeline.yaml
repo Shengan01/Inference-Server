@@ -1,0 +1,40 @@
+# Model pipeline: QLoRA (Unsloth) -> merge (fp16) -> GPTQ INT4 -> evaluate through Triton -> deploy.
+# Run with scripts/pipeline.sh. Every artefact goes to .pipeline/<run_name>/ (git-ignored, no weights in Git).
+run_name: ft-r16-e2
+seed: 3407
+
+data:
+  dataset: zeroshot/twitter-financial-news-sentiment
+  revision: ccbe24de388e287beb92dd393a335c376b350ac3
+  train_file: sent_train.csv     # the only split used for training and GPTQ calibration
+  heldout_file: sent_valid.csv   # evaluation only
+
+base:
+  bnb_4bit: unsloth/Qwen2-0.5B-Instruct-bnb-4bit   # QLoRA training base
+  bnb_4bit_revision: 9af10e32642b18ed62373ea49fe628970279ee54
+  fp16: Qwen/Qwen2-0.5B-Instruct                   # merge target and packaged config/tokenizer
+  fp16_revision: c540970f9e29518b1d8f06ab8b24cba66ad77b6d
+  served_gptq: Qwen/Qwen2-0.5B-Instruct-GPTQ-Int4  # what the engine serves today (reference only)
+
+lora:
+  r: 16
+  alpha: 16
+  dropout: 0.0
+  target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+
+train:
+  epochs: 2
+  learning_rate: 2.0e-4
+  batch_size: 32
+  grad_accum: 1
+  max_seq_length: 256
+  warmup_ratio: 0.03
+  weight_decay: 0.0
+  lr_scheduler: linear
+
+quantize:
+  bits: 4
+  group_size: 128
+  sym: true
+  desc_act: false              # vLLM 0.4.3 uses the gptq_marlin kernel for sym, no act-order
+  calibration_samples: 256     # prompts + answers from the train split

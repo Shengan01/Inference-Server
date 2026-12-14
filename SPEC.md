@@ -200,17 +200,65 @@ LLM's decision latency counted too.
 
 ## 8. Model pipeline (Phase 3)
 
-One command, `make pipeline` (or `scripts/pipeline.sh`), running steps that each can be rerun:
-`train` (Unsloth QLoRA, seed fixed, config in YAML) → `merge` (fp16) → `quantize` (GPTQ INT4,
-group 128, calibration from the training split) → `eval` → `package` (Triton repo layout +
-`model.json`) → `deploy` (copy to the model volume + verified reload through the Executor).
+One command, `scripts/pipeline.sh all`, running steps that each can be rerun on their own:
+`train` (Unsloth QLoRA on the 4-bit base, seed fixed, loss on the answer only, config in
+`training/pipeline.yaml`) → `merge` (into the fp16 base, on the CPU) → `quantize` (GPTQModel, INT4,
+group 128, symmetric, no act-order, 256 calibration examples from the train split, classic `gptq`
+checkpoint format) → `package` → `eval` (deploy fp16, evaluate, deploy INT4, evaluate) → `compare`.
+`deploy [fp16|gptq]` and `eval-base` run alone. `setup` rebuilds the two pinned environments.
 
-**Evaluation:** `zeroshot/twitter-financial-news-sentiment`; the official `validation` split
-(about 2.4k) is held out. Metrics: accuracy and macro-F1, labels parsed strictly (unparseable
-output counts as wrong). Compared **as served by Triton**: stock GPTQ base versus fine-tuned GPTQ,
-with the same prompt and greedy decoding. The base model gets the same instruction prompt, so the
-comparison is not rigged by format. If the fine-tuned model is not better, the report says so.
-The existing 100-step adapter is evaluated as is first, then a proper run is evaluated.
+**As built, and where it differs from the plan:**
+- Two locked environments, `training/requirements-train.lock` (Unsloth 2026.12.8, TRL 1.19,
+  PEFT 0.22, transformers 5.23, torch 2.15) and `training/requirements-quant.lock` (GPTQModel
+  7.14). GPTQModel 7.14 does not import with any `tokenicer` 0.1.x (the class it imports was
+  removed); it needs `tokenicer==0.0.30`, which the Unsloth environment does not want. Rebuilding
+  both from the lock files was tested in a clean directory.
+- **Packaging** keeps the base model's own `config.json` and tokenizer files and carries over only
+  the weights and the quantisation block. transformers 5 writes `rope_parameters` instead of
+  `rope_theta`, which the transformers 4.41 inside Triton 24.06 would not read (RoPE would change
+  without any error). Each package has a manifest with SHA-256 checksums.
+- **Deploy** goes through the Executor: `apply(cfg, reason, model=path)` points `model.json` at
+  `finance-qwen/weights/<name>/` (Triton ignores non-numeric folders), verifies with a real generate
+  request, and restores the previous `model.json`, so also the previous weights, on any failure.
+  Tested on the real engine with a truncated safetensors file: load failed, rolled back in 16 s, and
+  generate answered 200 afterwards. Deployment is done on the Docker harness
+  (`scripts/deploy_model.py`); on the cluster the weights would have to be copied to the model
+  volume first, which is not built.
+- Task 3.0 (newer Triton spike) was skipped: the GPTQ export loads in vLLM 0.4.3 and runs on the
+  `gptq_marlin` kernel, which was the condition for skipping it.
+- Base model revisions and the dataset revision are pinned in the config. Three training runs gave
+  a byte-identical adapter, and the GPTQ weights were byte-identical too.
+
+**Evaluation:** `zeroshot/twitter-financial-news-sentiment` at a pinned revision; the official
+`validation` split (2388 examples, 65.6% neutral) is held out and used for nothing else. Accuracy and
+macro-F1, labels parsed strictly (the first word must be a label; anything else is wrong), confusion
+matrices, raw outputs stored, and a paired bootstrap 95% interval for each difference. Everything is
+evaluated **as served by Triton**, with the same ChatML prompt and greedy decoding (`max_tokens` 4).
+
+| Served model | Accuracy | Macro-F1 |
+|---|---|---|
+| Majority class (always "neutral") | 0.656 | 0.264 |
+| Base, stock GPTQ INT4 (what the server ran) | 0.172 | 0.113 |
+| Base, fp16 | 0.151 | 0.091 |
+| Existing 100-step adapter, merged, fp16 | 0.146 | 0.085 |
+| Fine-tuned, fp16 | 0.902 | 0.871 |
+| **Fine-tuned, GPTQ INT4** | **0.899** | **0.867** |
+
+Fine-tuned INT4 against base INT4: +0.727 accuracy (95% CI 0.707 to 0.747) and +0.754 macro-F1
+(0.735 to 0.771). INT4 against fp16 for the fine-tuned model: −0.003 accuracy (−0.010 to +0.003),
+not measurably different. The existing adapter is **not** better than base (−0.026 accuracy,
+CI −0.033 to −0.019): it was trained for 100 steps on something other than this task, and its
+training data is not in the repository.
+
+Two things this table does not show on its own:
+- The base model mostly answers whichever option the instruction lists first. Listing the options
+  in two other orders gives base macro-F1 0.276 and 0.304, and the fine-tuned model 0.858 and
+  0.855. The gain holds for every order tried; its size depends on the base model's prompt, since
+  the base model never saw this prompt in training and the fine-tuned model did.
+- INT4 serving under concurrent requests is not deterministic: with identical weights, 53 to 70 of
+  2388 greedy answers changed between runs, and accuracy ranged 0.897 to 0.902 over five runs. fp16
+  answers did not change at all. Batching with the Marlin kernel is the likely cause; it was not
+  investigated further.
 
 ## 9. Security (Phase 1)
 

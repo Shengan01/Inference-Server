@@ -35,3 +35,10 @@ models/
 .engine/
 .venv-agent/
 .pytest_cache/
+
+# Model pipeline artefacts (adapters, merged and quantised weights)
+.pipeline/
+.venv-train/
+.venv-quant/
+# GPTQModel quantisation logs
+logs/

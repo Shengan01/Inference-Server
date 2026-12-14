@@ -1,0 +1,308 @@
+{
+ "dataset": "zeroshot/twitter-financial-news-sentiment",
+ "split": "validation",
+ "n": 2388,
+ "majority_baseline": {
+  "accuracy": 0.6558,
+  "macro_f1": 0.264
+ },
+ "runs": [
+  {
+   "label": "base-gptq",
+   "served_model": "/model_repository/finance-qwen/1",
+   "accuracy": 0.1717,
+   "macro_f1": 0.1134,
+   "unparseable": 0
+  },
+  {
+   "label": "base-fp16",
+   "served_model": "/model_repository/finance-qwen/weights/base-fp16",
+   "accuracy": 0.1508,
+   "macro_f1": 0.0905,
+   "unparseable": 0,
+   "vs_base-gptq": {
+    "accuracy": {
+     "metric": "accuracy",
+     "diff": -0.0209,
+     "ci95": [
+      -0.0276,
+      -0.0138
+     ],
+     "better": false,
+     "worse": true
+    },
+    "macro_f1": {
+     "metric": "macro_f1",
+     "diff": -0.0229,
+     "ci95": [
+      -0.0295,
+      -0.0158
+     ],
+     "better": false,
+     "worse": true
+    }
+   }
+  },
+  {
+   "label": "old-adapter-fp16",
+   "served_model": "/model_repository/finance-qwen/weights/old-adapter-fp16",
+   "accuracy": 0.1457,
+   "macro_f1": 0.085,
+   "unparseable": 0,
+   "vs_base-gptq": {
+    "accuracy": {
+     "metric": "accuracy",
+     "diff": -0.026,
+     "ci95": [
+      -0.0331,
+      -0.0188
+     ],
+     "better": false,
+     "worse": true
+    },
+    "macro_f1": {
+     "metric": "macro_f1",
+     "diff": -0.0283,
+     "ci95": [
+      -0.0354,
+      -0.0213
+     ],
+     "better": false,
+     "worse": true
+    }
+   }
+  },
+  {
+   "label": "ft-r16-e2-fp16",
+   "served_model": "/model_repository/finance-qwen/weights/ft-fp16",
+   "accuracy": 0.9016,
+   "macro_f1": 0.8711,
+   "unparseable": 0,
+   "vs_base-gptq": {
+    "accuracy": {
+     "metric": "accuracy",
+     "diff": 0.7299,
+     "ci95": [
+      0.7098,
+      0.7496
+     ],
+     "better": true,
+     "worse": false
+    },
+    "macro_f1": {
+     "metric": "macro_f1",
+     "diff": 0.7577,
+     "ci95": [
+      0.7402,
+      0.7762
+     ],
+     "better": true,
+     "worse": false
+    }
+   }
+  },
+  {
+   "label": "ft-r16-e2-gptq",
+   "served_model": "/model_repository/finance-qwen/weights/ft-gptq",
+   "accuracy": 0.8987,
+   "macro_f1": 0.8669,
+   "unparseable": 0,
+   "vs_base-gptq": {
+    "accuracy": {
+     "metric": "accuracy",
+     "diff": 0.727,
+     "ci95": [
+      0.7069,
+      0.7471
+     ],
+     "better": true,
+     "worse": false
+    },
+    "macro_f1": {
+     "metric": "macro_f1",
+     "diff": 0.7535,
+     "ci95": [
+      0.7347,
+      0.771
+     ],
+     "better": true,
+     "worse": false
+    }
+   }
+  },
+  {
+   "label": "ft-r16-e2-rerun-fp16",
+   "served_model": "/model_repository/finance-qwen/weights/ft-r16-e2-rerun-fp16",
+   "accuracy": 0.9016,
+   "macro_f1": 0.8711,
+   "unparseable": 0,
+   "vs_base-gptq": {
+    "accuracy": {
+     "metric": "accuracy",
+     "diff": 0.7299,
+     "ci95": [
+      0.7098,
+      0.7496
+     ],
+     "better": true,
+     "worse": false
+    },
+    "macro_f1": {
+     "metric": "macro_f1",
+     "diff": 0.7577,
+     "ci95": [
+      0.7402,
+      0.7762
+     ],
+     "better": true,
+     "worse": false
+    }
+   }
+  },
+  {
+   "label": "ft-r16-e2-rerun-gptq",
+   "served_model": "/model_repository/finance-qwen/weights/ft-r16-e2-rerun-gptq",
+   "accuracy": 0.8974,
+   "macro_f1": 0.8646,
+   "unparseable": 0,
+   "vs_base-gptq": {
+    "accuracy": {
+     "metric": "accuracy",
+     "diff": 0.7257,
+     "ci95": [
+      0.7048,
+      0.7458
+     ],
+     "better": true,
+     "worse": false
+    },
+    "macro_f1": {
+     "metric": "macro_f1",
+     "diff": 0.7512,
+     "ci95": [
+      0.732,
+      0.7687
+     ],
+     "better": true,
+     "worse": false
+    }
+   }
+  },
+  {
+   "label": "base-gptq-order-neutral-bullish-bearish",
+   "served_model": "/model_repository/finance-qwen/1",
+   "accuracy": 0.6579,
+   "macro_f1": 0.2758,
+   "unparseable": 0,
+   "vs_base-gptq": {
+    "accuracy": {
+     "metric": "accuracy",
+     "diff": 0.4862,
+     "ci95": [
+      0.4585,
+      0.5151
+     ],
+     "better": true,
+     "worse": false
+    },
+    "macro_f1": {
+     "metric": "macro_f1",
+     "diff": 0.1624,
+     "ci95": [
+      0.1477,
+      0.1778
+     ],
+     "better": true,
+     "worse": false
+    }
+   }
+  },
+  {
+   "label": "base-gptq-order-bullish-neutral-bearish",
+   "served_model": "/model_repository/finance-qwen/1",
+   "accuracy": 0.2961,
+   "macro_f1": 0.3037,
+   "unparseable": 0,
+   "vs_base-gptq": {
+    "accuracy": {
+     "metric": "accuracy",
+     "diff": 0.1244,
+     "ci95": [
+      0.1018,
+      0.1478
+     ],
+     "better": true,
+     "worse": false
+    },
+    "macro_f1": {
+     "metric": "macro_f1",
+     "diff": 0.1903,
+     "ci95": [
+      0.1686,
+      0.2123
+     ],
+     "better": true,
+     "worse": false
+    }
+   }
+  },
+  {
+   "label": "ft-r16-e2-gptq-order-neutral-bullish-bearish",
+   "served_model": "/model_repository/finance-qwen/weights/ft-gptq",
+   "accuracy": 0.8936,
+   "macro_f1": 0.8581,
+   "unparseable": 0,
+   "vs_base-gptq": {
+    "accuracy": {
+     "metric": "accuracy",
+     "diff": 0.7219,
+     "ci95": [
+      0.7002,
+      0.7429
+     ],
+     "better": true,
+     "worse": false
+    },
+    "macro_f1": {
+     "metric": "macro_f1",
+     "diff": 0.7447,
+     "ci95": [
+      0.7254,
+      0.7636
+     ],
+     "better": true,
+     "worse": false
+    }
+   }
+  },
+  {
+   "label": "ft-r16-e2-gptq-order-bullish-neutral-bearish",
+   "served_model": "/model_repository/finance-qwen/weights/ft-gptq",
+   "accuracy": 0.8878,
+   "macro_f1": 0.8554,
+   "unparseable": 0,
+   "vs_base-gptq": {
+    "accuracy": {
+     "metric": "accuracy",
+     "diff": 0.7161,
+     "ci95": [
+      0.6947,
+      0.7366
+     ],
+     "better": true,
+     "worse": false
+    },
+    "macro_f1": {
+     "metric": "macro_f1",
+     "diff": 0.742,
+     "ci95": [
+      0.7234,
+      0.7601
+     ],
+     "better": true,
+     "worse": false
+    }
+   }
+  }
+ ]
+}
