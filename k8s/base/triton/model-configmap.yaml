@@ -2,7 +2,7 @@ apiVersion: v1
 data:
   config.pbtxt: |
     # Triton Model Configuration for vLLM Backend
-    # Model: Qwen2-1.5B Fine-tuned for Finance (GPTQ Quantized)
+    # Model: Qwen2-0.5B-Instruct, GPTQ 4-bit (stock weights, served as "finance-qwen")
     #
     # This configuration is designed to be dynamically modified by the MCP Agent
     # for autonomous performance optimization.
