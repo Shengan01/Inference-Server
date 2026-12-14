@@ -87,7 +87,7 @@ scripts/pipeline.sh all                       # train, merge, quantize, package,
 
 Not done: copying new weights to the cluster's model volume (deployment was tested on the Docker harness only).
 
-## Phase 4: LLM policy and traffic experiment (done, awaiting approval)
+## Phase 4: LLM policy and traffic experiment (done)
 
 Scope changed by the user on 14 Dec 2026: Q-learning dropped; no policy-vs-policy comparison; one
 quantized model (GPTQ INT4), no format comparison; experiments kept light. Results in SPEC §7.
@@ -102,6 +102,7 @@ quantized model (GPTQ INT4), no format comparison; experiments kept light. Resul
 
 ## Phase 5: README and claims report
 
-- [ ] 5.1 README rewritten for the new system.
-- [ ] 5.2 `CLAIMS.md`: each of the six claims rated proven, partly or not, with a reproducing command and its result.
-- [ ] 5.3 `docs/`: only if you confirm it is not submitted.
+- [x] 5.1 README rewritten as a tutorial for the new system (`scripts/agent_up.sh` added for the local path).
+- [x] 5.2 `CLAIMS.md`: six claims rated (five proven, one partly) plus the adaptation question (not, for
+      this model), each with a reproducing command; engine and fault tests re-run (11/11).
+- [ ] 5.3 `docs/`: untouched (coursework; only if you confirm it is not submitted).

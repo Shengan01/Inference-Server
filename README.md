@@ -1,376 +1,299 @@
-# Autonomic Inference Server: LLM serving with Triton and vLLM on Kubernetes
+# Autonomic Inference Server: self-tuning, self-healing LLM serving on Triton and vLLM
 
 [![Serving](https://img.shields.io/badge/Inference-Triton%20+%20vLLM-76B900?logo=nvidia&logoColor=white)](https://developer.nvidia.com/triton-inference-server)
 [![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Kubernetes](https://img.shields.io/badge/Kubernetes-Kustomize-326CE5?logo=kubernetes&logoColor=white)](https://kubernetes.io/)
-[![Prometheus](https://img.shields.io/badge/Prometheus-metrics%20%26%20alerts-E6522C?logo=prometheus&logoColor=white)](https://prometheus.io/)
-[![Grafana](https://img.shields.io/badge/Grafana-v10.4-F46800?logo=grafana&logoColor=white)](https://grafana.com/)
 [![GitOps](https://img.shields.io/badge/GitOps-ArgoCD-EF7B4D?logo=argo&logoColor=white)](https://argoproj.github.io/cd/)
 
-A GPU inference service for a quantized LLM: **NVIDIA Triton Inference Server with a vLLM backend**, tunable at runtime. A small Python service changes the engine's batch capacity and reloads the model over REST or MCP. Kubernetes, Prometheus, Grafana and ArgoCD run, observe and deliver it.
+An LLM inference server that watches itself, decides, acts, checks the result and recovers, with no
+human in the loop:
+- **Engine:** NVIDIA Triton with the vLLM backend serves a Qwen2-0.5B model. The model is fine-tuned
+  for financial sentiment with QLoRA and quantised to GPTQ INT4.
+- **Agent:** reads the engine's own latency and queue metrics and changes its configuration
+  (`max_num_seqs`, `gpu_memory_utilization`) through a closed loop with guardrails.
+- **Safety:** every change is checked with a real request and rolled back if it fails.
 
-On an RTX 4080 SUPER, raising `max_num_seqs` from 4 to 512 under load cut mean end-to-end latency from **2.8 s to 1.0 s** ([details and limits](#load-test-results)).
+What was measured, and what did *not* work out, is in **[CLAIMS.md](CLAIMS.md)**. The design and
+decisions are in [SPEC.md](SPEC.md).
 
----
-
-## LLM Serving
-
-| | |
-| :--- | :--- |
-| **Server** | Triton `24.06-vllm-python-py3`, explicit model control (load and unload over HTTP) |
-| **Engine** | vLLM: continuous batching. Triton runs the model in decoupled mode (`max_batch_size: 0`), so vLLM does the batching |
-| **Model** | [`Qwen/Qwen2-0.5B-Instruct-GPTQ-Int4`](https://huggingface.co/Qwen/Qwen2-0.5B-Instruct-GPTQ-Int4): GPTQ 4-bit weights, 16-bit activations. Served under the name `finance-qwen`; the weights are the stock ones, not fine-tuned |
-| **Engine arguments** | `model.json`: `dtype=float16`, `max_model_len=1024`, `gpu_memory_utilization=0.4`, `max_num_seqs=32` |
-
-### Generate text
-
-```bash
-curl -sk --resolve "inference.local:443:$(minikube -p gpu ip)" \
-  https://inference.local/v2/models/finance-qwen/generate \
-  -d '{"text_input": "Analyze Q3 tech market earnings.", "parameters": {"stream": false, "temperature": 0, "max_tokens": 64}}'
-```
-
-### Tune the engine at runtime
-
-`max_num_seqs` caps how many sequences vLLM processes at once; further requests wait. The agent writes the new value, then unloads and loads the model.
-
-| Strategy | `max_num_seqs` | GPU memory share |
-| :--- | :---: | :---: |
-| `latency_optimized` | 8 | 0.4 |
-| `balanced` | 64 | 0.6 |
-| `aggressive` | 512 | 0.8 (0.6 on the GPU profile) |
-
-```bash
-curl -sk --resolve "inference.local:443:$(minikube -p gpu ip)" \
-  https://inference.local/mcp/reconfigure/dynamic \
-  -H 'content-type: application/json' -d '{"target_seqs": 64, "gpu_memory": 0.6}'
-```
-
-| Agent endpoint | Purpose |
-| :--- | :--- |
-| `GET /status` | Latency, GPU utilization, queue depth, throughput |
-| `POST /reconfigure` | Apply a named strategy |
-| `POST /reconfigure/dynamic` | Apply explicit values |
-| `POST /mcp` | MCP (streamable HTTP): tools `get_health_status` and `reconfigure_server` |
-| `GET /metrics/config` | Current engine settings for Prometheus |
-
-Through the Ingress these paths carry an extra `/mcp` prefix, so the MCP endpoint is `https://inference.local/mcp/mcp`.
-
-Reconfiguration is **requested by a client** (an operator, the test procedure or an MCP client). Alerts do not trigger it, and the model is unavailable while it reloads.
+| Result (real engine, RTX 4080 SUPER) | |
+|---|---|
+| Fine-tuned INT4 vs stock base, held-out data | accuracy **0.899 vs 0.172** (+0.727, 95% CI 0.707–0.747) |
+| INT4 vs fp16 of the fine-tuned model | −0.003 accuracy (not significant), half the weight memory |
+| Verified reload, idle engine | median **9.9 s** downtime (20/20). One GPU means every reload is downtime |
+| Corrupt weights deployed | rolled back automatically in 16 s |
+| Load spike from a bad config (cap 8) | agent: 6.5% → 72.5% of requests within SLO; a fixed cap of 256: 100% |
+| LLM policy (CPU, `qwen2.5:3b`) | 2.1 s per decision, no GPU memory used |
 
 ---
 
-## Load Test Results
-
-Real Triton + vLLM on an RTX 4080 SUPER (16 GB), 64 output tokens per request, latency measured end to end by a load generator inside the cluster.
-
-| Phase | `max_num_seqs` | Concurrent requests per burst | Successful | Mean | p95 |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| Calm | 4 | 4 | 40/40 | 368 ms | 391 ms |
-| Storm | 4 | 60 | 180/180 | 2790 ms | 5065 ms |
-| After reload | 512 | 60 | 840/840 | 974 ms | 1116 ms |
-
-How to read it:
-* The starting value of 4 is deliberately low, so that batch capacity is the bottleneck. At 32, this small model showed no difference between the phases.
-* The generator waits for each burst to finish, so the storm and recovery phases do not receive the same number of requests.
-* CI runs the same procedure against a mock server with simulated latencies. It checks the wiring, not performance.
-
----
-
-## Architecture
-
-**Architektura klastra** (Architecture of the cluster):
+## How it works
 
 ```mermaid
 flowchart LR
-    classDef client fill:#1e293b,stroke:#64748b,stroke-width:2px,color:#ffffff;
-    classDef k8s fill:#0f3b6d,stroke:#38bdf8,stroke-width:2px,color:#ffffff;
-    classDef obs fill:#0e462a,stroke:#4ade80,stroke-width:2px,color:#ffffff;
-    classDef sec fill:#5c1d24,stroke:#f87171,stroke-width:2px,color:#ffffff;
-    classDef storage fill:#522e0a,stroke:#fbbf24,stroke-width:2px,color:#ffffff;
+    classDef eng fill:#0f3b6d,stroke:#38bdf8,color:#fff;
+    classDef agt fill:#0e462a,stroke:#4ade80,color:#fff;
+    classDef ext fill:#3b1d5c,stroke:#c084fc,color:#fff;
 
-    USER["Inference clients<br/>test load"]:::client
-    ADMIN["SRE and Operations"]:::client
-    LB["Entry point: minikube IP, NodePort<br/>cloud: LoadBalancer<br/>inference.local, TLS"]:::k8s
-    ING["NGINX Ingress Controller"]:::k8s
-
-    subgraph Cluster ["Namespace: inference-monitoring"]
-        direction TB
-        subgraph Workloads ["Inference and control workloads"]
-            direction LR
-            TRITON["Triton Inference Server<br/>Deployment :8000 / :8002<br/>vLLM on GPU (mock on cpu-demo)"]:::k8s
-            AGENT["MCP Agent and exporter<br/>Deployment, Python :5000"]:::k8s
-        end
-        subgraph Observability ["Observability layer"]
-            direction LR
-            PROM["Prometheus<br/>StatefulSet :9090"]:::obs
-            RULES["Alerting rules<br/>ConfigMap, 4 alerts"]:::obs
-            AM["Alertmanager<br/>Deployment :9093"]:::obs
-            GRAF["Grafana<br/>Deployment :3000 /grafana"]:::obs
-            SM["ServiceMonitors, PrometheusRule<br/>addons/operator-stack"]:::obs
-        end
-        subgraph State ["State and configuration"]
-            direction LR
-            PVC1[("PVC prometheus-storage 2Gi")]:::storage
-            PVC2[("PVC grafana-storage 1Gi")]:::storage
-            CM["ConfigMaps<br/>dashboard, datasource, model config"]:::storage
-            SEC["Secrets created out of band<br/>grafana-secret, inference-tls"]:::storage
-        end
-        subgraph Security ["Security controls"]
-            direction LR
-            NP["NetworkPolicies<br/>default-deny + allow rules"]:::sec
-            QUOTA["ResourceQuota, LimitRange<br/>4 CPU, 8Gi RAM"]:::sec
-        end
+    C["Clients<br/>infer-key"]:::ext -->|generate| T
+    subgraph Engine ["Triton 24.06 + vLLM 0.4.3 (one GPU)"]
+        T["Triton :8000<br/>restricted APIs"]:::eng
+        V["vllm_obs backend<br/>vLLM metrics :8003"]:::eng
+        J[("model.json<br/>+ last known good")]:::eng
     end
-
-    CR["ClusterRole prometheus-reader-role<br/>cluster-scoped, read-only"]:::sec
-
-    subgraph Operator ["Namespace: monitoring (optional operator profile, Helm)"]
-        KPS["kube-prometheus-stack<br/>Operator, Prometheus,<br/>Alertmanager, Grafana"]:::obs
+    subgraph Agent ["Autonomic agent (one process, one writer)"]
+        M["Monitor<br/>TTFT, TPOT p95, queue, KV"]:::agt --> P["Policy<br/>rules | llm"]:::agt
+        P --> G["Guardrails<br/>bounds, hysteresis, cooldown,<br/>budget, dry-run, kill switch"]:::agt
+        G --> X["Executor<br/>drain, write, load, verify,<br/>roll back"]:::agt
+        D[("Decision log")]:::agt
     end
-
-    USER -->|HTTPS /v2| LB
-    ADMIN -->|HTTPS /grafana, /mcp| LB
-    LB --> ING
-    ING -->|/v2| TRITON
-    ING -->|/mcp| AGENT
-    ING -->|/grafana| GRAF
-
-    PROM -->|scrape :8002| TRITON
-    PROM -->|scrape :5000/metrics/config| AGENT
-    PROM -.->|evaluate| RULES
-    PROM -->|firing alerts| AM
-    GRAF -->|PromQL| PROM
-    AGENT -->|PromQL| PROM
-    AGENT -->|hot-reload :8000| TRITON
-
-    PROM --> PVC1
-    GRAF --> PVC2
-    CM -.-> GRAF
-    CM -.-> AGENT
-    SEC -.-> GRAF
-    SEC -.-> ING
-    CR -.->|bound to prometheus-sa| PROM
-    KPS -.->|discovers| SM
-    KPS -.->|scrape| TRITON
-    KPS -.->|scrape| AGENT
-
-    style Cluster fill:#eef2f7,stroke:#475569,stroke-width:2px,color:#111111
-    style Workloads fill:#e0f2fe,stroke:#38bdf8,color:#111111
-    style Observability fill:#dcfce7,stroke:#4ade80,color:#111111
-    style State fill:#fef3c7,stroke:#fbbf24,color:#111111
-    style Security fill:#fee2e2,stroke:#f87171,color:#111111
-    style Operator fill:#dcfce7,stroke:#4ade80,color:#111111
+    L["LLM agent (CPU, Ollama)<br/>MCP client"]:::ext -->|propose_config| P
+    V --> M
+    T -->|health, probe, GPU memory| M
+    X -->|unload / load| T
+    X --> J
+    X --> D
 ```
 
-**Dostarczanie: CI/CD i GitOps** (Delivery pipeline):
-
-```mermaid
-flowchart LR
-    classDef client fill:#1e293b,stroke:#64748b,stroke-width:2px,color:#ffffff;
-    classDef k8s fill:#0f3b6d,stroke:#38bdf8,stroke-width:2px,color:#ffffff;
-    classDef cicd fill:#3b1d5c,stroke:#c084fc,stroke-width:2px,color:#ffffff;
-    classDef storage fill:#522e0a,stroke:#fbbf24,stroke-width:2px,color:#ffffff;
-    classDef obs fill:#0e462a,stroke:#4ade80,stroke-width:2px,color:#ffffff;
-
-    DEV["Developer<br/>git push to main"]:::client
-    subgraph GHA ["GitHub Actions (5 jobs)"]
-        direction TB
-        J1["lint-and-validate<br/>yamllint, shellcheck, kubeconform"]:::cicd
-        J2["security-audit<br/>Trivy IaC"]:::cicd
-        J3["integration-test<br/>kind cluster, test Job"]:::cicd
-        J4["build-scan-push<br/>build, Trivy image, push"]:::cicd
-        J5["gitops-bump<br/>commit new image tag"]:::cicd
-        J1 --> J2
-        J1 --> J3
-        J2 --> J4
-        J3 --> J4
-        J4 --> J5
-    end
-    GHCR[("ghcr.io<br/>mcp-agent image")]:::storage
-    GIT["Git repository main<br/>k8s/overlays, image tag"]:::cicd
-    ARGO["ArgoCD<br/>automated sync, prune, self-heal"]:::cicd
-    APP1["inference-monitoring-app<br/>namespace inference-monitoring"]:::k8s
-    APP2["kube-prometheus-stack and<br/>operator-stack-resources<br/>namespace monitoring"]:::obs
-
-    DEV --> J1
-    J4 -->|push image| GHCR
-    J5 -->|commit tag| GIT
-    ARGO -->|poll| GIT
-    ARGO --> APP1
-    ARGO -->|Helm chart + addon| APP2
-    GHCR -.->|image pull| APP1
-
-    style GHA fill:#f3e8ff,stroke:#c084fc,color:#111111
-```
+- **Monitor:** reads vLLM's own metrics. Triton's metrics cannot see vLLM's queue, so the `vllm_obs`
+  backend exports them. It computes p95 TTFT and TPOT over 30 s, plus running and waiting requests and
+  KV cache usage. A real generate request probes health.
+- **Policy:** proposes a config. The **rules** policy ties each rule to a cause the signals can show,
+  for example "requests wait while running at the cap, so raise the cap". The **llm** policy takes
+  proposals from a local model over MCP. Neither can reload anything itself.
+- **Guardrails:** they sit outside the policy, so no policy can bypass them:
+  - one bounded step at a time;
+  - 3 identical proposals in a row to scale up, 5 to scale down;
+  - 120 s cooldown and at most 6 reloads per hour;
+  - modes `dry-run` (the default), `on` and `off`.
+- **Executor:**
+  1. predicts memory, and refuses without data;
+  2. waits for the old engine to drain and free the GPU;
+  3. writes `model.json` atomically and loads;
+  4. verifies with a real generate request;
+  5. on failure, restores the last known good config.
+- **Self-healing:** an unloaded model, a dead engine behind a READY flag, a failed load, or an OOM
+  risk triggers a restore. Healing has its own budget, so a crash loop stops.
 
 ---
 
-## Platform
+## Quick start (one GPU, Docker)
 
-### Kubernetes
-* Kustomize base with overlays `gpu`, `cpu-demo`, `local-gpu` and `local-cpu`.
-* Prometheus runs as a `StatefulSet` with its own volume; Triton, the agent, Grafana and Alertmanager run as `Deployments`.
-* GPU profile: `nvidia.com/gpu: 1`, a shared model volume (`hostPath`, single node), `startupProbe` for model loading, `Recreate` rollout.
-* NGINX Ingress with TLS, `ResourceQuota` and `LimitRange`.
+You need an NVIDIA GPU with the NVIDIA container runtime, Docker, [uv](https://docs.astral.sh/uv/) and
+`openssl`. The Kubernetes deployment is [further down](#kubernetes).
 
-### Observability
-* Prometheus scrapes Triton every second and the agent every two seconds.
-* Grafana datasource and dashboard are provisioned from ConfigMaps.
-* Alerts go to Alertmanager (no external receiver configured).
-* Optional operator profile (`k8s/addons/operator-stack`): `ServiceMonitor`, `PrometheusRule` and Helm values for `kube-prometheus-stack` 58.2.2.
+### 1. Start the engine
 
-### Delivery and Security
-* GitHub Actions lints and validates every overlay, scans with Trivy, runs the test on `kind`, pushes the agent image to `ghcr.io` and commits the new tag.
-* ArgoCD syncs the cluster from Git (automated, prune, self-heal).
-* Default-deny `NetworkPolicy` with explicit allow rules, a read-only `ClusterRole`, dropped capabilities and non-root users (the NVIDIA Triton container runs as root).
-* Secrets are generated by `scripts/bootstrap_secrets.sh` and are not stored in Git.
+```bash
+uv venv -p 3.11 .venv-agent
+uv pip install -p .venv-agent -r mcp_agent/requirements.txt pytest pytest-asyncio
+hf download Qwen/Qwen2-0.5B-Instruct-GPTQ-Int4 --local-dir models/finance-qwen/1   # stock base weights
+scripts/engine_up.sh up
+```
+
+The script starts the same Triton image, backend and restricted APIs as the GPU overlay, on ports:
+
+| Port | Serves |
+|---|---|
+| 18000 | HTTP |
+| 18002 | Triton metrics |
+| 18003 | vLLM metrics |
+
+It generates the Triton keys once, into `.engine/secrets.env` (not in Git). It serves the stock base
+model until you deploy the fine-tuned one (step 6).
+
+```bash
+. .engine/secrets.env
+curl -s localhost:18000/v2/models/finance-qwen/generate -H "infer-key: $INFER_KEY" \
+  -d '{"text_input": "Shares jump after record quarterly revenue. Sentiment?", "parameters": {"max_tokens": 16, "temperature": 0}}'
+```
+
+### 2. Start the agent
+
+```bash
+scripts/agent_up.sh                       # loop in dry-run: decides and logs, changes nothing
+# AUTONOMIC_MODE=on scripts/agent_up.sh   # loop acts on the engine
+```
+
+The agent listens on `:8080`. Its tokens are generated into `.engine/agent.env`: one with a read
+scope, one with a control scope.
+
+```bash
+. .engine/agent.env
+curl -s localhost:8080/autonomic -H "Authorization: Bearer $AGENT_READ_TOKEN"              # mode, policy, last decision
+curl -s "localhost:8080/autonomic/decisions?limit=5" -H "Authorization: Bearer $AGENT_READ_TOKEN"
+curl -s -X POST localhost:8080/autonomic/mode -H "Authorization: Bearer $AGENT_CONTROL_TOKEN" \
+  -H 'content-type: application/json' -d '{"mode": "off"}'                                 # kill switch
+```
+
+### 3. Watch it react to traffic
+
+The experiment script runs its own copy of the loop (rules policy, production guardrails, mode `on`). Stop
+`agent_up.sh` first, so that only one writer touches the engine.
+
+```bash
+.venv-agent/bin/python scripts/traffic_experiment.py --arms agent   # starts at cap 8, ~8 min
+```
+
+The decision log shows these steps:
+1. TTFT rises over the SLO with requests waiting at the cap.
+2. Three identical proposals pass the hysteresis.
+3. The cap doubles, the reload is verified, and TTFT falls back.
+
+Run it without `--arms` to compare against fixed caps of 8 and 256 (~20 min); results go to
+`results/traffic/`.
+
+### 4. Let a local LLM decide (optional)
+
+The LLM policy runs on the CPU, so it cannot take GPU memory from the engine. You need
+[Ollama](https://ollama.com) with `ollama pull qwen2.5:3b`.
+
+```bash
+AUTONOMIC_POLICY=llm AUTONOMIC_MODE=on scripts/agent_up.sh
+. .engine/agent.env && AGENT_URL=http://localhost:8080 AGENT_CONTROL_TOKEN=$AGENT_CONTROL_TOKEN \
+  LLM_LOG_PATH=.engine/llm.jsonl .venv-agent/bin/python mcp_agent/llm_agent.py
+```
+
+Every 10 s the LLM agent:
+1. reads `get_autonomic_status` over MCP;
+2. asks the model for one action (hold, cap ×2 or ÷2, memory ±0.1) with a reason;
+3. submits the action with `propose_config`.
+
+The loop treats the proposal like any other policy's. A stale or failed proposal means hold.
+
+### 5. Break it and watch it heal
+
+```bash
+.venv-agent/bin/pytest -m engine tests/faults -v -s   # unload, dead engine, bad args, GPU hog, Triton down
+```
+
+### 6. Fine-tune, quantise and deploy your own model
+
+```bash
+scripts/pipeline.sh setup        # pinned training and quantisation environments (once)
+scripts/pipeline.sh eval-base    # reference: the stock base model, through Triton
+scripts/pipeline.sh all          # QLoRA (Unsloth) -> merge -> GPTQ INT4 -> package -> eval -> compare
+scripts/pipeline.sh deploy gptq  # serve it: verified, rolls back on failure
+```
+
+The settings are in `training/pipeline.yaml`: seed, dataset, and model revisions, all pinned. The
+evaluation uses the held-out validation split with strict answer parsing and paired bootstrap
+confidence intervals; results go to `results/eval/`.
 
 ---
 
-## Quick Start
+## Configuration
 
-### Prerequisites
-* `kubectl` (v1.28+), `minikube`, `docker`
-* For the GPU profile: an NVIDIA GPU, the NVIDIA runtime in Docker, and the model files
+The agent reads these environment variables. The defaults are for the cluster; `scripts/agent_up.sh`
+sets the local ones.
 
-### 1. Deploy
+| Variable | Default | Meaning |
+|---|---|---|
+| `AUTONOMIC_MODE` | `dry-run` | `on`, `dry-run` or `off` (kill switch) |
+| `AUTONOMIC_POLICY` | `rules` | `rules` or `llm` |
+| `SLO_TTFT_P95_S`, `SLO_TPOT_P95_S` | 1.0, 0.05 | latency SLO |
+| `AUTONOMIC_INTERVAL_S`, `AUTONOMIC_WINDOW_S` | 10, 30 | loop period, signal window |
+| `AUTONOMIC_HYSTERESIS_UP` / `_DOWN` | 3 / 5 | identical proposals needed in a row |
+| `AUTONOMIC_COOLDOWN_S`, `AUTONOMIC_MAX_RELOADS_PER_HOUR` | 120, 6 | reload pacing |
+| `AUTONOMIC_SEQS_BOUNDS`, `AUTONOMIC_UTIL_BOUNDS` | `8,512`, `0.3,0.7` | hard bounds |
+| `AGENT_READ_TOKEN`, `AGENT_CONTROL_TOKEN` | none (refuse) | agent bearer tokens |
+| `TRITON_INFER_KEY`, `TRITON_ADMIN_KEY` | none | keys for Triton's restricted APIs |
+| `OLLAMA_MODEL` (LLM agent) | `qwen2.5:3b` | decision model, run with `num_gpu=0` |
 
-Real Triton + vLLM (dedicated Minikube profile named `gpu`):
-```bash
-hf download Qwen/Qwen2-0.5B-Instruct-GPTQ-Int4 --local-dir models/finance-qwen/1
-./scripts/deploy_minikube_gpu.sh
-```
+### API
 
-Without a GPU (mock Triton):
-```bash
-./scripts/deploy_minikube.sh cpu-demo
-```
-
-### 2. Access
-Grafana, Triton and the MCP Agent are exposed through the NGINX Ingress (TLS, self-signed certificate):
-```bash
-echo "$(minikube ip) inference.local" | sudo tee -a /etc/hosts
-# On Minikube the ingress controller is a NodePort service reachable at `minikube ip`; in a cloud cluster it receives a LoadBalancer address instead
-kubectl -n inference-monitoring get secret grafana-secret -o jsonpath='{.data.admin-password}' | base64 -d
-```
-
-| Service | Address | Credentials | Description |
-| :--- | :--- | :--- | :--- |
-| **Grafana** | `https://inference.local/grafana/` | `admin` / generated password | Pre-configured dashboard |
-| **Triton Server** | `https://inference.local/v2/health/ready` | None | Inference and health endpoints |
-| **Agent** | `https://inference.local/mcp/health` | None | Reconfiguration REST API and MCP |
-
-Prometheus and Alertmanager have no Ingress route (they are unauthenticated); reach them with port-forwarding:
-```bash
-./scripts/start_port_forward.sh &   # Prometheus :9090, Alertmanager :9093, plus local Triton/Agent/Grafana ports
-```
-
-### 3. Verify
-
-```bash
-./scripts/verify_security.sh
-```
-
-The load test runs as a Job inside the cluster, exits non-zero when a check fails, and writes `test-output.log` and `test-report.json`:
-```bash
-TEST_PROFILE=gpu LOADGEN_IMAGE=mcp-agent:local ./scripts/run_in_cluster_test.sh   # real Triton on the GPU
-LOADGEN_IMAGE=mcp-agent:local ./scripts/run_in_cluster_test.sh                    # mock Triton
-```
+| Endpoint | Token | Purpose |
+|---|---|---|
+| `GET /health`, `GET /metrics/config` | none | liveness, config for Prometheus |
+| `GET /status`, `GET /config` | read | engine status, running config (from `model.json`) |
+| `GET /autonomic`, `GET /autonomic/decisions` | read | loop state, decision log |
+| `POST /autonomic/mode` | control | `on`, `dry-run` or `off` |
+| `POST /reconfigure`, `POST /reconfigure/dynamic` | control | operator change: verified, rolled back on failure, counts against the budget |
+| `POST /mcp` | control | MCP tools: `get_health_status`, `get_engine_config`, `get_autonomic_status`, `reconfigure_server`, `set_engine_config`, `propose_config` |
 
 ---
 
-## Known Limitations
+## Tests
 
-* **Latency metrics on the real engine:** Triton's duration counter does not cover vLLM generation, so the latency panel, latency alert and agent health status are only meaningful with the mock.
-* **Reload means downtime:** one replica on one GPU.
-* **No authentication** on the inference, model management or reconfiguration endpoints. Use it on a private network only.
-* **Mock server:** it does not read the agent's configuration and switches to 512 on any reload.
-* **Not highly available:** single replicas, `hostPath` model volume, self-signed TLS.
+```bash
+.venv-agent/bin/pytest -q                                    # 125 unit and integration tests, no GPU (CI)
+.venv-agent/bin/pytest -m engine tests/engine tests/faults   # 11 tests on the real engine (GPU, ~5 min)
+```
+
+The unit tests use a mock Triton that honours `model.json`: its capacity, memory and failing loads.
+Its numbers are labelled `mock` and are never used as performance results.
 
 ---
 
-## Repository Structure
+## Kubernetes
+
+The same agent runs in the cluster next to Triton:
+- **Base:** Kustomize, with the loop in `dry-run`.
+- **Overlays:** `gpu` (real engine, loop `on`), `cpu-demo` (mock), and `local-gpu` / `local-cpu`
+  (locally built image).
+- **Monitoring:** Prometheus scrapes Triton (`:8002`), vLLM (`:8003`) and the agent. Grafana shows
+  latency and queue panels on the `vllm:*` metrics, with alerts on TTFT, TPOT, waiting requests and
+  missing metrics.
+- **Network:** the Ingress (TLS) exposes only generate and readiness for Triton, plus the agent under
+  `/mcp`. NetworkPolicies default to deny.
+- **Delivery:** GitHub Actions lints, scans (Trivy), tests on kind and pushes the agent image. ArgoCD
+  syncs `main` with prune and self-heal.
+
+```bash
+scripts/bootstrap_secrets.sh                  # Grafana, TLS and agent/Triton keys (not in Git)
+./scripts/deploy_minikube_gpu.sh              # real Triton + vLLM on a GPU minikube profile
+./scripts/deploy_minikube.sh cpu-demo         # without a GPU (mock Triton)
+```
+
+The cluster path was not re-run for the measurements in this README; they come from the Docker harness.
+
+---
+
+## Known limitations
+
+- **One GPU, one replica:** every reload is downtime (about 10 s idle, 30–40 s under overload while the
+  old engine drains). A second replica or a newer engine with live reconfiguration would remove it.
+- **For this 0.5B model a large fixed `max_num_seqs` beats adapting** (see [CLAIMS.md](CLAIMS.md)).
+  The loop's value here is recovering from a bad config and healing; a larger model or long contexts
+  are where adaptation would matter. Not tested.
+- **The LLM policy agrees with the rules on recorded states,** but was tuned on them and has not driven
+  the real engine under live traffic.
+- **Triton 24.06 / vLLM 0.4.3:** the image is old. The `vllm_obs` backend works around the missing
+  metrics and two shutdown bugs.
+- **Not done:** copying new weights to the cluster's model volume.
+
+---
+
+## Repository structure
 
 ```
-├── .github/
-│   └── workflows/
-│       └── ci-cd.yaml               # CI/CD: lint, kubeconform, Trivy, kind test, ghcr push, GitOps bump
-├── docs/
-│   ├── DOKUMENTACJA_TECHNICZNA.md   # Technical documentation
-│   ├── INSTRUKCJA_URUCHOMIENIA_I_TESTOW.md # Run and test instructions
-│   ├── ZADANIE_3_IMPLEMENTACJA_I_SPRAWOZDANIE.md # Task 3 report
-│   └── ZADANIE_2_OPIS_I_ARCHITEKTURA.md # Architecture specification report
-├── k8s/
-│   ├── base/                        # Base Kubernetes resources
-│   │   ├── namespace.yaml           # Namespace definition
-│   │   ├── rbac.yaml                # RBAC roles and bindings
-│   │   ├── resource-quota.yaml      # Resource quotas and limit ranges
-│   │   ├── network-policy.yaml      # Network isolation policies
-│   │   ├── prometheus/              # Prometheus StatefulSet, PVC, alerts, service
-│   │   ├── grafana/                 # Grafana Deployment, PVC, datasources, dashboards
-│   │   ├── alertmanager/            # Alertmanager Deployment, config, service
-│   │   ├── triton/                  # Triton service and model configuration
-│   │   ├── mcp-agent/               # MCP Agent Deployment and service
-│   │   └── ingress/                 # Ingress routing rules
-│   ├── overlays/
-│   │   ├── cpu-demo/                # Lightweight CPU demonstration overlay (registry image)
-│   │   ├── gpu/                     # GPU overlay: real Triton + vLLM (registry image)
-│   │   └── local-cpu, local-gpu/    # Same, using the locally built mcp-agent image
-│   ├── tests/                       # In-cluster load generator Job and test-only NetworkPolicies
-│   ├── addons/
-│   │   └── operator-stack/          # ServiceMonitors, PrometheusRule, Helm values (kube-prometheus-stack)
-│   └── gitops/
-│       ├── argocd-application.yaml          # Core stack Application
-│       └── argocd-application-operator.yaml # Operator profile Applications
+├── CLAIMS.md                    # findings and claims report (what was measured, ratings, commands)
+├── SPEC.md                      # design, decisions, verified facts
+├── mcp_agent/
+│   ├── server.py                # FastAPI REST + MCP server, runs the loop
+│   ├── llm_agent.py             # LLM policy: MCP client + local model (CPU)
+│   ├── auth.py                  # bearer tokens: read, control
+│   └── autonomic/               # monitor, policy, guardrails, controller, executor, external (LLM mailbox)
+├── k8s/                         # Kustomize base, overlays (gpu, cpu-demo, local-*), vllm_obs backend, GitOps
+├── training/                    # QLoRA, merge, GPTQ quantise, package, pipeline.yaml, lock files
 ├── scripts/
-│   ├── deploy_minikube.sh           # Deployment automation script (CPU / mock profile)
-│   ├── deploy_minikube_gpu.sh       # GPU Minikube profile + real Triton and vLLM
-│   ├── bootstrap_secrets.sh         # Creates Grafana and TLS secrets (not stored in Git)
-│   ├── mock_triton_server.py        # Lightweight mock Triton server
-│   ├── build_pdfs.py                # Builds docs/pdf/*.pdf from the Markdown documents
-│   ├── capture_evidence.py          # Captures command output and UI screenshots into docs/img for the report
-│   ├── test_k8s_simulation.py       # Load testing and verification script (runs in-cluster)
-│   ├── run_in_cluster_test.sh       # Runs the test as a Job and extracts the report
-│   ├── verify_security.sh           # Security audit script
-│   └── start_port_forward.sh        # Port forwarding helper
-├── mcp_agent/                       # Agent source code (FastAPI + MCP + Prometheus API)
-└── grafana/dashboards/              # Grafana dashboard JSON (source of the dashboard ConfigMap)
+│   ├── engine_up.sh             # real Triton + vLLM in Docker
+│   ├── agent_up.sh              # the agent against it
+│   ├── pipeline.sh              # model pipeline
+│   ├── traffic_experiment.py    # fixed caps vs agent under a load spike
+│   ├── loadgen.py               # open-loop Poisson load, streamed, TTFT/TPOT per request
+│   ├── bench_reload.py          # reload downtime
+│   ├── closed_loop_run.py       # loop on vs dry-run at a fixed rate
+│   ├── llm_decision_latency.py  # LLM decisions on recorded states
+│   └── eval_sentiment.py        # held-out evaluation through Triton
+├── tests/                       # unit (mock Triton), engine/ and faults/ (real GPU)
+├── results/                     # measured results (JSON), referenced from CLAIMS.md
+└── docs/                        # university coursework (Polish), describes the earlier system
 ```
 
----
-
-## Metrics and Alerting
-
-### Collected Metrics
-* `nv_inference_request_duration_us`: Total request latency in microseconds.
-* `nv_inference_queue_duration_us`: Time spent waiting in the execution queue.
-* `nv_inference_request_success`: Total successful inference operations.
-* `nv_gpu_utilization`: GPU compute utilization percentage.
-* `nv_gpu_memory_used_bytes` / `nv_gpu_memory_total_bytes`: VRAM allocation.
-* `triton_config_max_num_seqs`: Active batch parallelism setting.
-
-### Alert Definitions (`k8s/base/prometheus/alerting-rules.yaml`, mirrored as `PrometheusRule` in the operator profile)
-1. **`InferenceServerDown`** (`critical`): Triggered if Triton target is unreachable for > 10s.
-2. **`HighInferenceLatency`** (`warning`): Triggered if average latency exceeds 50 ms for > 15s.
-3. **`HighInferenceQueueDepth`** (`warning`): Triggered if the average queue time per request exceeds 100 ms for > 15s.
-4. **`GPUMemorySaturation`** (`critical`): Triggered if VRAM utilization exceeds 85% for > 30s.
-
----
-
-## Documentation
-
-| Document | Content |
-| :--- | :--- |
-| [docs/INSTRUKCJA_URUCHOMIENIA_I_TESTOW.md](docs/INSTRUKCJA_URUCHOMIENIA_I_TESTOW.md) | How to deploy, access, test, run GitOps and the operator profile |
-| [docs/ZADANIE_3_IMPLEMENTACJA_I_SPRAWOZDANIE.md](docs/ZADANIE_3_IMPLEMENTACJA_I_SPRAWOZDANIE.md) | Task 3: implementation description and test report |
-| [docs/ZADANIE_2_OPIS_I_ARCHITEKTURA.md](docs/ZADANIE_2_OPIS_I_ARCHITEKTURA.md) | Task 2: functional description, architecture and test procedure |
-| [docs/DOKUMENTACJA_TECHNICZNA.md](docs/DOKUMENTACJA_TECHNICZNA.md) | Detailed technical documentation |
-| [docs/img/](docs/img/) | Screenshots used in the task 3 report (command output and Grafana/Prometheus/Alertmanager/GitHub Actions UIs) |
-| [docs/pdf/](docs/pdf/) | PDF versions of the four documents above (regenerate with `python3 scripts/build_pdfs.py`; needs Chrome and `pip install markdown`) |
-
----
+`docs/` describes the system before this work (client-triggered reconfiguration) and was left
+unchanged.
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE).
+[MIT](LICENSE)
