@@ -17,6 +17,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
 
 from tools.health import get_health_status
 from tools.reconfigure import reconfigure_server_dynamic
@@ -34,9 +35,21 @@ TRITON_URL = os.getenv("TRITON_URL", "http://triton_server:8000")
 MODEL_NAME = os.getenv("MODEL_NAME", "finance-qwen")
 CONFIG_PATH = os.getenv("CONFIG_PATH", "/model_repository/finance-qwen/config.pbtxt")
 
+# Host headers the MCP endpoint accepts (DNS rebinding protection). "name:*" matches any port.
+MCP_ALLOWED_HOSTS = os.getenv(
+    "MCP_ALLOWED_HOSTS",
+    "localhost,localhost:*,127.0.0.1:*,mcp-agent-service:*,"
+    "mcp-agent-service.inference-monitoring.svc.cluster.local:*,"
+    "inference.local,inference.local:*",
+).split(",")
+
 # Initialize FastMCP server
 mcp = FastMCP(
-    name="Autonomic SRE Agent"
+    name="Autonomic SRE Agent",
+    transport_security=TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=MCP_ALLOWED_HOSTS,
+    ),
 )
 
 # ============================================
@@ -168,7 +181,9 @@ async def lifespan(app: FastAPI):
     logger.info(f"Prometheus URL: {PROMETHEUS_URL}")
     logger.info(f"Triton URL: {TRITON_URL}")
     logger.info(f"Model Name: {MODEL_NAME}")
-    yield
+    # A mounted sub-app does not get lifespan events, so the MCP session manager is started here.
+    async with mcp.session_manager.run():
+        yield
     logger.info("Shutting down MCP Agent Server...")
 
 # Create standard FastAPI app
@@ -264,14 +279,14 @@ async def reconfigure_dynamic_http(req: DynamicReconfigureRequest):
     return result
 
 
-# Mount MCP server app (Starlette) at root
-# This allows standard MCP endpoints like /sse and /messages to work
+# Mount the MCP server app (Starlette) at root: the streamable HTTP endpoint is /mcp
+# (through the Ingress, which strips its own /mcp prefix, that is /mcp/mcp).
 mcp_app = mcp.streamable_http_app()
 app.mount("/", mcp_app)
 
 
 if __name__ == "__main__":
-    # Run with both HTTP health checks and MCP SSE
+    # Run with both HTTP health checks and MCP streamable HTTP
     logger.info("Starting MCP Agent on port 5000...")
     uvicorn.run(
         "server:app",

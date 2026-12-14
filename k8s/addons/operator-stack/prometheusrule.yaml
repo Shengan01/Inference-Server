@@ -28,13 +28,13 @@ spec:
             description: "Average latency per request is exceeding 50ms under current load."
 
         - alert: HighInferenceQueueDepth
-          expr: sum(nv_inference_queue_duration_us) > 100000
+          expr: sum(rate(nv_inference_queue_duration_us[15s])) / sum(rate(nv_inference_request_success[15s])) > 100000
           for: 15s
           labels:
             severity: warning
           annotations:
             summary: "Inference queue latency build-up"
-            description: "Requests are spending over 100ms waiting in the Triton execution queue."
+            description: "Requests are spending over 100ms on average waiting in the Triton execution queue."
 
         - alert: GPUMemorySaturation
           expr: (nv_gpu_memory_used_bytes / nv_gpu_memory_total_bytes) > 0.85

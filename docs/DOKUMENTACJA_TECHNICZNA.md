@@ -319,7 +319,7 @@ Wszystkie mają `syncPolicy.automated` z `prune: true` i `selfHeal: true`; aplik
 ### 7.1. Opis Procedury Testowej (`scripts/test_k8s_simulation.py`)
 Procedura działa **wewnątrz klastra** jako `Job` (`k8s/tests/loadgen-job.yaml`, uruchamiany przez `scripts/run_in_cluster_test.sh`), dzięki czemu wyniki nie są zniekształcone przez `kubectl port-forward`. Job ma własne `NetworkPolicy` (`k8s/tests/loadgen-networkpolicy.yaml`) zezwalające tylko na ruch do Tritona, MCP Agenta i Prometheusa. Obciążenie to serie równoczesnych żądań raz na sekundę (rozmiar serii = docelowy RPS), bo to liczba żądań będących jednocześnie w obsłudze jest porównywana z pojemnością batcha (`max_num_seqs`, domyślnie 32).
 1. **Akt 1: THE CALM (20 RPS, 10 s):** stan stabilny, brak degradacji.
-2. **Akt 2: THE STORM (400 RPS, 15 s; `STORM_RPS`):** liczba równoległych żądań przekracza `max_num_seqs`, rośnie opóźnienie po stronie serwera i głębokość kolejki; Prometheus uruchamia alert `HighInferenceQueueDepth`.
+2. **Akt 2: THE STORM (400 RPS, 15 s; `STORM_RPS`):** liczba równoległych żądań przekracza `max_num_seqs`, rośnie opóźnienie po stronie serwera i średni czas w kolejce (alert `HighInferenceQueueDepth` wymaga średniej powyżej 100 ms przez 15 s, więc tak krótki skok nie zawsze go uruchamia).
 3. **Akt 3: THE RESOLUTION:** kontroler SRE (`mcp-agent`) wywołuje `/reconfigure` ze strategią `aggressive` (`max_num_seqs` = 512, hot-reload), po czym ten sam ruch jest obsługiwany bez degradacji.
 
 Opóźnienie serwera jest liczone z liczników Prometheusa (`Δ nv_inference_request_duration_us / Δ nv_inference_request_success`), czyli tak samo jak w regule alertu. Opóźnienie mierzone przez klienta jest raportowane pomocniczo.
@@ -337,7 +337,7 @@ Wyniki z przebiegu CI (job `integration-test`, klaster `kind` na runnerze GitHub
 | **2. THE STORM** | 400 | 3600 | 100% | **65.2** | 1474.0 |
 | **3. THE RESOLUTION** | 400 | 3600 | 100% | **13.4** | 1439.8 |
 
-Wszystkie 7 kryteriów PASS. W trakcie testu aktywny był alert `HighInferenceQueueDepth`.
+Wszystkie 7 kryteriów PASS. W trakcie testu aktywny był alert `HighInferenceQueueDepth` (uwaga: ówczesna reguła porównywała skumulowany licznik z progiem, więc po przekroczeniu progu alert nie gasł; obecna reguła liczy średni czas w kolejce na żądanie).
 
 **Jak czytać wyniki:** latencja serwera (z Prometheusa) pokazuje efekt, który ma pokazywać test: wzrost ponad 4× w burzy (15.8 → 65.2 ms) i powrót do poziomu bazowego po hot-reload (13.4 ms). Latencja klienta jest w fazach 2 i 3 podobna (~1,4 s), bo przy 400 równoczesnych żądaniach dominuje czas, w którym pojedynczy proces generatora (2 vCPU runnera) fizycznie wysyła i odbiera serię; nie należy jej interpretować jako opóźnienia usługi. Wartości bezwzględne zależą od mocy maszyny i modelu opóźnień mocka Tritona (profil `cpu-demo`); na GPU wartości będą inne. Wcześniejsze liczby w tej sekcji (18 / 85 / 27 ms) nie pochodziły z uruchomienia i zostały usunięte.
 
