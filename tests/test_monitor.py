@@ -85,3 +85,12 @@ def test_window_recovers_when_metrics_come_back_after_a_gap():
     assert w.signals()["ttft_p95_s"] is None  # one snapshot since the gap: no window yet
     w.add(parse_engine_metrics(vllm_text({"0.1": 12}, 12), t=15))
     assert w.signals()["request_rate_rps"] == pytest.approx(3 / 5)
+
+
+def test_samples_further_apart_than_the_window_still_give_signals():
+    """Ticks can be delayed (a probe timing out under overload); one sample in the window is not 'no data'."""
+    w = SignalWindow(window_s=30)
+    w.add(parse_engine_metrics(vllm_text({"0.1": 0, "1.0": 0}, 0), t=0))
+    w.add(parse_engine_metrics(vllm_text({"0.1": 0, "1.0": 0}, 400), t=40))  # 400 requests, all slower than 1 s
+    sig = w.signals()
+    assert sig["request_rate_rps"] == pytest.approx(10.0) and sig["ttft_p95_s"] == 1.0

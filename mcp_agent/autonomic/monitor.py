@@ -81,21 +81,25 @@ class SignalWindow:
     def __init__(self, window_s: float = 30.0):
         self.window_s = window_s
         self.snaps: Deque[EngineSnapshot] = deque()
+        self._before: Optional[EngineSnapshot] = None  # newest sample evicted from the window
 
     def add(self, snap: EngineSnapshot) -> None:
         last = self.snaps[-1] if self.snaps else None
         if snap.ttft_count is None or (last is not None and (last.ttft_count is None or _went_down(last, snap))):
             self.snaps.clear()  # no data, or a new engine: counters restarted
+            self._before = None
         if snap.ttft_count is not None or not self.snaps:
             self.snaps.append(snap)
         while len(self.snaps) > 1 and self.snaps[0].t < snap.t - self.window_s:  # samples inside the window only
-            self.snaps.popleft()
+            self._before = self.snaps.popleft()
 
     def signals(self) -> Dict[str, Optional[float]]:
         if not self.snaps:
             return dict.fromkeys(("ttft_p95_s", "tpot_p95_s", "request_rate_rps", "requests_running",
                                   "requests_waiting", "kv_cache_usage"))
         last, first = self.snaps[-1], self.snaps[0]
+        if last is first and self._before is not None:
+            first = self._before  # ticks further apart than the window: use the span since the previous sample
         out: Dict[str, Optional[float]] = {
             "requests_running": last.running, "requests_waiting": last.waiting, "kv_cache_usage": last.kv_cache_usage,
             "ttft_p95_s": None, "tpot_p95_s": None, "request_rate_rps": None,
@@ -147,11 +151,13 @@ class Observation:
 
 class Monitor:
     def __init__(self, triton, engine_metrics_url: Optional[str], window_s: float = 30.0, probe_every_s: float = 10.0,
-                 transport: Optional[httpx.AsyncBaseTransport] = None, clock=time.monotonic):
+                 transport: Optional[httpx.AsyncBaseTransport] = None, clock=time.monotonic,
+                 probe_timeout_s: float = 10.0):
         self.triton = triton
         self.engine_metrics_url = engine_metrics_url
         self.window = SignalWindow(window_s)
         self.probe_every_s = probe_every_s
+        self.probe_timeout_s = probe_timeout_s  # short, so a queued probe does not stretch the tick past the window
         self._transport = transport
         self._clock = clock
         self._last_probe = -1e18
@@ -177,7 +183,7 @@ class Monitor:
         if ready and (force_probe or now - self._last_probe >= self.probe_every_s):
             self._last_probe = now
             try:
-                await self.triton.generate("Reply with the word OK.", 4, timeout=30)
+                await self.triton.generate("Reply with the word OK.", 4, timeout=self.probe_timeout_s)
                 probe_ok = True
             except Exception as e:  # noqa: BLE001 - any failure of a real request is a failed probe
                 probe_ok, probe_error = False, f"{type(e).__name__}: {e}"[:300]
