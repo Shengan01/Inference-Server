@@ -4,31 +4,33 @@ Design: [SPEC.md](../SPEC.md). Each phase ends with evidence, then waits for app
 Tests: `pytest` under `tests/` (unit, no GPU), `tests/engine/` (real Triton in Docker, GPU),
 `tests/faults/` (fault injection, GPU). Mock results are labelled `mock` in every output.
 
-## Phase 1: Engine signals, reload safety, rollback, authentication
+## Phase 1: Engine signals, reload safety, rollback, authentication (done, awaiting approval)
 
-- [ ] 1.1 `vllm_obs` wrapper backend serving vLLM metrics on `:8003`; non-fatal bind with retry;
-      Service port and Prometheus scrape job.
-  - Verify: `tests/engine/test_signals.py`: under 96/32 load, waiting > 0, TTFT count rises,
-    KV usage > 0; metrics are back after 5 reload cycles.
-- [ ] 1.2 Engine harness: `scripts/engine_up.sh` (Docker, same image and args as the GPU overlay)
-      so engine tests run without the cluster.
-- [ ] 1.3 Executor rewrite (`mcp_agent/autonomic/executor.py`): lock, predicted-memory pre-check
-      (no data = unsafe), unload → wait not-ready → write `model.json` → load → wait ready →
-      verify generate → LKG rollback. Structured result, never `success: true` without a verified generate.
-  - Verify: unit tests with a fake Triton covering every failure branch, plus the engine test
-    "bad engine arg → rollback → serving LKG".
-- [ ] 1.4 Reload downtime benchmark: 20 reloads, median, p95 and max of unload → first OK
-      generate; written to `results/reload_downtime.json`.
-- [ ] 1.5 Running-config truth: `/metrics/config` and the MCP resource read `model.json`;
-      config seeds made consistent.
-- [ ] 1.6 Authentication: bearer tokens (read, control) on REST and MCP; Ingress routes only
-      generate and health with auth; repository API not routed; NetworkPolicy narrowed; check
-      `--http-restricted-api` in 24.06.
-  - Verify: `tests/test_auth.py` (401/403 on every route); `scripts/verify_security.sh` extended.
-- [ ] 1.7 Mock honours config: reads `model.json` from a shared volume, applies `max_num_seqs`
-      and the memory setting, and can be told to fail a load (for CI fault tests).
-- [ ] 1.8 MCP: truthful tool descriptions; real protocol test (`mcp` client SDK over streamable
-      HTTP, with auth).
+Reproduce:
+
+```
+uv venv -p 3.11 .venv-agent && uv pip install -p .venv-agent -r mcp_agent/requirements.txt pytest pytest-asyncio
+.venv-agent/bin/pytest -q                                   # unit tests (no GPU), also in CI
+scripts/engine_up.sh up                                     # real Triton 24.06 + vLLM in Docker (GPU)
+.venv-agent/bin/pytest -m engine tests/engine -v -s         # engine tests on the real engine
+.venv-agent/bin/python scripts/bench_reload.py --n 20       # reload downtime -> results/reload_downtime.json
+```
+
+- [x] 1.1 `vllm_obs` backend (`k8s/overlays/gpu/vllm_obs/model.py`) serves vLLM metrics on `:8003`;
+      Service port, Prometheus job `vllm`, alerts on TTFT, TPOT, waiting requests and missing metrics.
+- [x] 1.2 Engine harness `scripts/engine_up.sh` (same image, backend, seeds and restricted APIs as the GPU overlay).
+- [x] 1.3 Executor (`mcp_agent/autonomic/`): memory prediction (no data = refuse), unload and wait
+      for the old engine and its memory, atomic `model.json` write, load, ready, verify generate, LKG rollback.
+- [x] 1.4 Reload downtime: 20/20 verified, median 13.95 s, p95 14.45 s (`results/reload_downtime.json`).
+- [x] 1.5 Config truth: `/metrics/config`, `/config` and MCP read `model.json`; `config.pbtxt` is
+      Git-owned and has no engine arguments.
+- [x] 1.6 Authentication: agent bearer tokens (read, control); Triton restricted APIs (infer-key,
+      admin-key, HTTP and gRPC); Ingress routes only generate and readiness; NetworkPolicy narrowed;
+      live checks added to `scripts/verify_security.sh`.
+- [x] 1.7 Mock honours `model.json` (capacity, memory, failing loads), restricted APIs, `mock="true"`
+      labels; the ConfigMap is generated from the script (single source).
+- [x] 1.8 MCP: truthful tools (`get_health_status`, `get_engine_config`, `reconfigure_server`,
+      `set_engine_config`); protocol test with the official client.
 
 ## Phase 2: Rule-based closed loop and self-healing
 

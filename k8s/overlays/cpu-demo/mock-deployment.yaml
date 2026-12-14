@@ -1,3 +1,6 @@
+# MOCK Triton for CPU-only clusters (CI on kind, cpu-demo). Same Service and labels as the real Triton.
+# It reads the vLLM engine arguments from model.json on the shared volume on every load, enforces the
+# same restricted-API keys, and labels every metric mock="true".
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -8,6 +11,8 @@ metadata:
     app.kubernetes.io/part-of: inference-monitoring
 spec:
   replicas: 1
+  strategy:
+    type: Recreate  # ReadWriteOnce volume
   selector:
     matchLabels:
       app.kubernetes.io/name: triton-server
@@ -25,15 +30,53 @@ spec:
         fsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
+      initContainers:
+        - name: seed-model-json
+          image: python:3.11-slim
+          # model.json is owned by the agent at runtime: seeded only once.
+          command: ["sh", "-c", "mkdir -p /model_repository/finance-qwen/1 && [ -f /model_repository/finance-qwen/1/model.json ] || cp /seed/model.json /model_repository/finance-qwen/1/model.json"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: model-config
+              mountPath: /model_repository/finance-qwen
+            - name: seed
+              mountPath: /seed
       containers:
         - name: mock-triton-server
           image: python:3.11-slim
           command: ["python3", "-u", "/app/mock_triton_server.py", "8000"]
+          env:
+            - name: MODEL_JSON_PATH
+              value: /model_repository/finance-qwen/1/model.json
+            - name: MOCK_INFER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: triton-api-keys
+                  key: infer-key
+            - name: MOCK_ADMIN_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: triton-api-keys
+                  key: admin-key
           ports:
             - name: http-inference
               containerPort: 8000
             - name: metrics
               containerPort: 8002
+            - name: vllm-metrics
+              containerPort: 8003
           resources:
             requests:
               cpu: 100m
@@ -55,7 +98,7 @@ spec:
             periodSeconds: 5
           livenessProbe:
             httpGet:
-              path: /v2/health/ready
+              path: /v2/health/live
               port: 8000
             initialDelaySeconds: 5
             periodSeconds: 10
@@ -63,8 +106,17 @@ spec:
             - name: script-vol
               mountPath: /app/mock_triton_server.py
               subPath: mock_triton_server.py
+            - name: model-config
+              mountPath: /model_repository/finance-qwen
+              readOnly: true
       volumes:
         - name: script-vol
           configMap:
             name: mock-triton-script
             defaultMode: 0755
+        - name: model-config
+          persistentVolumeClaim:
+            claimName: model-config
+        - name: seed
+          configMap:
+            name: triton-model-json

@@ -4,7 +4,6 @@
 """
 
 import asyncio
-import json
 import os
 import re
 
@@ -127,3 +126,18 @@ async def test_metrics_port_survives_repeated_reloads(engine):
     assert before <= 1  # only the verification request of the last reload
     await load_burst(keys, 8, max_tokens=16)
     assert await vllm_metric("vllm:time_to_first_token_seconds_count") == before + 8
+
+
+async def test_restore_lkg_after_external_unload(engine):
+    client, store, ex, keys = engine
+    await client.unload()  # fault: someone unloads the model behind the agent's back
+    for _ in range(100):
+        if not await client.model_ready():
+            break
+        await asyncio.sleep(0.1)
+    assert not await client.model_ready()
+    res = await ex.restore_lkg(reason="model not ready")
+    assert res.success, res.to_dict()
+    assert await client.model_ready()
+    await client.generate("Say hi", 4)
+    print(f"restore after external unload: {res.duration_s:.2f} s, timings {res.details['timings_s']}")

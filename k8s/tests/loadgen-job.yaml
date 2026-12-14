@@ -39,6 +39,16 @@ spec:
               value: "http://prometheus-service:9090"
             - name: MCP_AGENT_URL
               value: "http://mcp-agent-service:5000"
+            - name: TRITON_INFER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: triton-api-keys
+                  key: infer-key
+            - name: AGENT_CONTROL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: agent-tokens
+                  key: control-token
             - name: REPORT_PATH
               value: "/tmp/test-report.json"
             - name: INFER_MODE

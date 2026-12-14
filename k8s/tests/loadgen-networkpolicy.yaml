@@ -53,3 +53,29 @@ spec:
       ports:
         - protocol: TCP
           port: 9090
+---
+# Test only: the in-cluster load generator may reach Triton and the agent (the base policies allow only
+# the ingress controller, Prometheus and the agent itself).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-loadgen-to-triton-and-agent
+  namespace: inference-monitoring
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [triton-server, mcp-agent]
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: loadgen
+      ports:
+        - protocol: TCP
+          port: 8000
+        - protocol: TCP
+          port: 5000

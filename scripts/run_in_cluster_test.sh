@@ -27,13 +27,15 @@ kubectl -n "$NAMESPACE" delete job loadgen --ignore-not-found --wait=true
 # Defaults suit the mock Triton; for a real Triton (GPU profile) use:
 #   INFER_MODE=generate LATENCY_SOURCE=client RESET_SEQS=32 GEN_MAX_TOKENS=128 CALM_RPS=8 \
 #   RECOVERED_MAX_MS=<bound> STORM_RPS=<burst>
+# Mock profile (default): the mock reads model.json like the real engine, so the test starts from
+# max_num_seqs=4 (set through the agent) and compares client-side latency. Mock numbers are not performance.
 sed -e "s#__IMAGE__#${IMAGE}#" \
     -e "s#__INFER_MODE__#${INFER_MODE:-infer}#" \
-    -e "s#__RESET_SEQS__#${RESET_SEQS:-0}#" \
+    -e "s#__RESET_SEQS__#${RESET_SEQS:-4}#" \
     -e "s#__RESET_GPU_MEMORY__#${RESET_GPU_MEMORY:-0.4}#" \
-    -e "s#__RECOVERED_MAX_MS__#${RECOVERED_MAX_MS:-30}#" \
+    -e "s#__RECOVERED_MAX_MS__#${RECOVERED_MAX_MS:-1500}#" \
     -e "s#__STORM_RPS__#${STORM_RPS:-400}#" \
-    -e "s#__LATENCY_SOURCE__#${LATENCY_SOURCE:-prometheus}#" \
+    -e "s#__LATENCY_SOURCE__#${LATENCY_SOURCE:-client}#" \
     -e "s#__GEN_MAX_TOKENS__#${GEN_MAX_TOKENS:-16}#" \
     -e "s#__CALM_RPS__#${CALM_RPS:-20}#" \
     k8s/tests/loadgen-job.yaml | kubectl apply -f -

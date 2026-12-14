@@ -25,27 +25,6 @@ spec:
         fsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
-      initContainers:
-        - name: init-config
-          image: python:3.11-slim
-          command: ["sh", "-c", "mkdir -p /model_repository/finance-qwen && cp /config-template/config.pbtxt /model_repository/finance-qwen/config.pbtxt && chmod 666 /model_repository/finance-qwen/config.pbtxt"]
-          resources:
-            requests:
-              cpu: 10m
-              memory: 16Mi
-            limits:
-              cpu: 100m
-              memory: 64Mi
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop:
-                - ALL
-          volumeMounts:
-            - name: config-volume
-              mountPath: /model_repository/finance-qwen
-            - name: config-template
-              mountPath: /config-template
       containers:
         - name: mcp-agent
           image: mcp-agent:latest
@@ -58,10 +37,33 @@ spec:
               value: "http://prometheus-service:9090"
             - name: TRITON_URL
               value: "http://triton-service:8000"
+            - name: TRITON_METRICS_URL
+              value: "http://triton-service:8002/metrics"
             - name: MODEL_NAME
               value: "finance-qwen"
-            - name: CONFIG_PATH
-              value: "/model_repository/finance-qwen/config.pbtxt"
+            # vLLM engine arguments: the only file the agent changes (overlays mount the shared volume).
+            - name: MODEL_JSON_PATH
+              value: "/model_repository/finance-qwen/1/model.json"
+            - name: TRITON_ADMIN_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: triton-api-keys
+                  key: admin-key
+            - name: TRITON_INFER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: triton-api-keys
+                  key: infer-key
+            - name: AGENT_READ_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: agent-tokens
+                  key: read-token
+            - name: AGENT_CONTROL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: agent-tokens
+                  key: control-token
           resources:
             requests:
               cpu: 100m
@@ -92,6 +94,3 @@ spec:
       volumes:
         - name: config-volume
           emptyDir: {}
-        - name: config-template
-          configMap:
-            name: triton-model-config

@@ -47,7 +47,7 @@ def agent(tmp_path_factory):
                                       "max_num_seqs": 32, "gpu_memory_utilization": 0.4}))
     triton_port, metrics_port, agent_port = free_port(), free_port(), free_port()
     mock = subprocess.Popen(
-        [sys.executable, os.path.join(ROOT, "scripts", "mock_triton_server.py"), str(triton_port)],
+        [sys.executable, os.path.join(ROOT, "k8s", "overlays", "cpu-demo", "mock_triton_server.py"), str(triton_port)],
         env=dict(os.environ, MODEL_JSON_PATH=str(model_json), MOCK_INFER_KEY="ik", MOCK_ADMIN_KEY="ak",
                  MOCK_LOAD_SECONDS="0.2", MOCK_METRICS_PORTS=str(metrics_port)),
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

@@ -38,8 +38,13 @@ the session scratchpad, not in the repo.
 2. **`get_health_status` reports HEALTHY when every query fails** (all values -1 are below the thresholds).
 3. **KV cache is not the bottleneck for this model.** At `gpu_memory_utilization=0.4` vLLM allocated
    29,313 blocks, about 469k tokens. 32 running sequences used 0.7% of it. This bears on §7 directly.
-4. **Reload downtime, first sample:** unload → load → first successful generate = **7.3 s**
-   (0.5B, `enforce_eager`, n=1). Phase 1 measures it properly.
+4. **Reload downtime (measured in Phase 1, `results/reload_downtime.json`): median 13.95 s, p95 14.45 s,
+   max 14.47 s over 20 of 20 verified reloads** (unload request → first successful generate; 0.5B,
+   `enforce_eager`). About 6.6 s of it is the old engine shutting down after Triton's unload call has
+   already returned, about 0.5 s waiting for its GPU memory, and about 6.8 s loading. The Phase 0 figure
+   of 7.3 s was wrong: that probe loaded the new engine while the old one was still shutting down, which
+   is exactly the race the executor now avoids. The near-constant shutdown time looks like a fixed wait
+   in the backend; it is not yet investigated.
 5. **Docs rule we currently break:** Triton requires that files in a model directory are not
    modified while that model is loading or unloading. The agent writes them at any time.
 6. **Local training env is broken.** `.venv` was built for Python 3.10, which is no longer on
@@ -182,13 +187,19 @@ The existing 100-step adapter is evaluated as is first, then a proper run is eva
 
 ## 9. Security (Phase 1)
 
-- **Control API (REST + MCP):** a bearer token from a Kubernetes Secret, compared in constant
-  time, required on every route except `/health`. Read-only and control scopes are separate tokens.
-- **Triton:** the Ingress exposes only `POST /v2/models/finance-qwen/generate` and the health
-  routes, with token auth at the Ingress. The repository API is not routed. NetworkPolicy allows
-  Triton `:8000` only from the ingress controller, the agent and the load generator. Triton's
-  `--http-restricted-api` (model-repository protected by a header key) as defence in depth,
-  **to be verified against the 24.06 CLI in Phase 1**.
+- **Control API (REST + MCP):** bearer tokens from the `agent-tokens` Secret, compared in constant
+  time. Open: `GET /health`, `GET /metrics/config` (config gauges, no secrets). Read token:
+  `GET /status`, `GET /config`. Control token: everything else, including `/mcp`. Unknown paths need
+  control; an unset token refuses everything that needs it (fail closed).
+- **Triton (verified on 24.06 in Phase 1):** `--http-restricted-api` and `--grpc-restricted-protocol`
+  require the header `infer-key` on inference and `admin-key` on model management, statistics, trace,
+  logging and shared memory (format `<apis>:<header>=<value>`; the comma form in the help text is
+  rejected). Health stays open for probes. Keys come from the `triton-api-keys` Secret. The Ingress
+  routes only `/v2/models/finance-qwen/generate` and `/v2/health/ready`; the repository API is not
+  routed at all. NetworkPolicy allows Triton `:8000` only from the ingress controller and the agent
+  (and the test load generator through a test-only policy); no policy allows gRPC.
+- **Not done:** NetworkPolicy enforcement depends on the CNI and is not tested here; Grafana keeps
+  its own login and stays reachable from any namespace.
 - Tests: unauthenticated and wrong-token requests get 401 or 403 on every control route, the MCP
   protocol test included.
 

@@ -37,7 +37,7 @@ def mock(tmp_path):
     http, metrics = free_port(), free_port()
     env = dict(os.environ, MODEL_JSON_PATH=str(path), MOCK_INFER_KEY="ik", MOCK_ADMIN_KEY="ak",
                MOCK_LOAD_SECONDS="0.2", MOCK_METRICS_PORTS=str(metrics))
-    proc = subprocess.Popen([sys.executable, os.path.join(ROOT, "scripts", "mock_triton_server.py"), str(http)],
+    proc = subprocess.Popen([sys.executable, os.path.join(ROOT, "k8s", "overlays", "cpu-demo", "mock_triton_server.py"), str(http)],
                             env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     client = TritonClient(f"http://127.0.0.1:{http}", "finance-qwen", admin_key="ak", infer_key="ik",
                           metrics_url=f"http://127.0.0.1:{metrics}/metrics")

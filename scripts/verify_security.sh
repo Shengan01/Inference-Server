@@ -37,6 +37,21 @@ kubectl get resourcequota -n $NAMESPACE
 kubectl get limitrange -n $NAMESPACE
 
 echo ""
+echo "[5] Uwierzytelnianie (z wnetrza klastra, z poda agenta): oczekiwane 403 / 401"
+code_of() { kubectl -n "$NAMESPACE" exec deploy/mcp-agent -- curl -s -o /dev/null -w '%{http_code}' "$@"; }
+c1="$(code_of -X POST http://triton-service:8000/v2/repository/models/finance-qwen/unload)"
+echo "Triton unload bez admin-key: $c1"
+c2="$(code_of -X POST -H 'Content-Type: application/json' -d '{"text_input":"x"}' http://triton-service:8000/v2/models/finance-qwen/generate)"
+echo "Triton generate bez infer-key: $c2"
+c3="$(code_of -X POST -H 'Content-Type: application/json' -d '{"strategy":"balanced"}' http://localhost:5000/reconfigure)"
+echo "Agent /reconfigure bez tokenu: $c3"
+c4="$(code_of -X POST http://localhost:5000/mcp)"
+echo "Agent /mcp bez tokenu: $c4"
+if [ "$c1" != 403 ] || [ "$c2" != 403 ] || [ "$c3" != 401 ] || [ "$c4" != 401 ]; then
+    echo "BLAD: endpoint sterujacy lub inferencja dostepne bez uwierzytelnienia"; exit 1
+fi
+
+echo ""
 echo "=========================================================="
 echo "Audyt bezpieczeństwa zakończony."
 echo "=========================================================="

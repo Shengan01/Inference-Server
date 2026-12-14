@@ -18,5 +18,8 @@ spec:
     - name: metrics
       port: 8002
       targetPort: 8002
+    - name: vllm-metrics
+      port: 8003
+      targetPort: 8003
   selector:
     app.kubernetes.io/name: triton-server

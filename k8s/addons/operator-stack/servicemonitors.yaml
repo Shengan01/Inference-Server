@@ -16,6 +16,10 @@ spec:
     - port: metrics
       path: /metrics
       interval: 5s
+    # vLLM engine metrics (vllm_obs backend)
+    - port: vllm-metrics
+      path: /metrics
+      interval: 5s
 ---
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor

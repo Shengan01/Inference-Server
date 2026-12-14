@@ -5,8 +5,20 @@ namespace: inference-monitoring
 
 resources:
   - ../../base
-  - mock-configmap.yaml
+  - model-config-pvc.yaml
   - mock-deployment.yaml
+
+# The mock is served from this file directly (single source, also used by the unit tests).
+configMapGenerator:
+  - name: mock-triton-script
+    files:
+      - mock_triton_server.py
+
+patches:
+  - path: mcp-agent-patch.yaml
+    target:
+      kind: Deployment
+      name: mcp-agent
 
 # The tag is bumped automatically by the CI/CD pipeline (gitops-bump job).
 images:

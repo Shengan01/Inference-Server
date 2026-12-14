@@ -31,10 +31,15 @@ spec:
             - sh
             - -c
             - |
+              set -e
               mkdir -p /model_repository/finance-qwen/1
-              [ -f /model_repository/finance-qwen/config.pbtxt ] || cp /seed/config.pbtxt /model_repository/finance-qwen/config.pbtxt
+              # config.pbtxt is owned by Git: always re-seeded. model.json is owned by the agent: seeded once.
+              cp /seed/config.pbtxt /model_repository/finance-qwen/config.pbtxt
               [ -f /model_repository/finance-qwen/1/model.json ] || cp /seed/model.json /model_repository/finance-qwen/1/model.json
-              chmod 666 /model_repository/finance-qwen/config.pbtxt /model_repository/finance-qwen/1/model.json
+              # The agent (uid 10001) replaces model.json atomically and keeps lkg_model.json next to the model.
+              chown 10001:10001 /model_repository/finance-qwen /model_repository/finance-qwen/1 /model_repository/finance-qwen/1/model.json
+              chmod 755 /model_repository/finance-qwen /model_repository/finance-qwen/1
+              chmod 644 /model_repository/finance-qwen/config.pbtxt /model_repository/finance-qwen/1/model.json
           resources:
             requests:
               cpu: 50m
@@ -67,7 +72,22 @@ spec:
             - "--http-port=8000"
             - "--grpc-port=8001"
             - "--metrics-port=8002"
+            # Restricted APIs: inference needs header infer-key, model management needs admin-key.
+            - "--http-restricted-api=inference:infer-key=$(TRITON_INFER_KEY)"
+            - "--http-restricted-api=model-repository,model-config,shared-memory,statistics,trace,logging:admin-key=$(TRITON_ADMIN_KEY)"
+            - "--grpc-restricted-protocol=inference:infer-key=$(TRITON_INFER_KEY)"
+            - "--grpc-restricted-protocol=model-repository,model-config,shared-memory,statistics,trace,logging:admin-key=$(TRITON_ADMIN_KEY)"
           env:
+            - name: TRITON_INFER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: triton-api-keys
+                  key: infer-key
+            - name: TRITON_ADMIN_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: triton-api-keys
+                  key: admin-key
             - name: HF_HUB_OFFLINE
               value: "1"
             - name: TRANSFORMERS_OFFLINE
@@ -79,6 +99,8 @@ spec:
               containerPort: 8001
             - name: metrics
               containerPort: 8002
+            - name: vllm-metrics
+              containerPort: 8003
           resources:
             requests:
               cpu: "2"
@@ -112,6 +134,9 @@ spec:
               mountPath: /model_repository
             - name: dshm
               mountPath: /dev/shm
+            - name: vllm-obs-backend
+              mountPath: /opt/tritonserver/backends/vllm_obs
+              readOnly: true
       volumes:
         - name: model-repository
           persistentVolumeClaim:
@@ -123,6 +148,9 @@ spec:
                   name: triton-model-config
               - configMap:
                   name: triton-model-json
+        - name: vllm-obs-backend
+          configMap:
+            name: vllm-obs-backend
         - name: dshm
           emptyDir:
             medium: Memory

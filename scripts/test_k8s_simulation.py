@@ -24,6 +24,9 @@ TRITON_URL = os.getenv("TRITON_URL", "http://localhost:8000")
 PROMETHEUS_URL = os.getenv("PROMETHEUS_URL", "http://localhost:9090")
 MCP_AGENT_URL = os.getenv("MCP_AGENT_URL", "http://localhost:5000")
 MODEL_NAME = "finance-qwen"
+# Triton restricted APIs and the agent's bearer token (from the triton-api-keys and agent-tokens Secrets).
+INFER_HEADERS = {"infer-key": os.getenv("TRITON_INFER_KEY", "")}
+AGENT_HEADERS = {"Authorization": f"Bearer {os.getenv('AGENT_CONTROL_TOKEN', '')}"}
 # Size of the per-second burst in the storm / resolution phases. It has to
 # comfortably exceed the mock's default batch capacity (max_num_seqs=32) even
 # when the load generator cannot fire every request at the same instant.
@@ -31,7 +34,8 @@ STORM_RPS = int(os.getenv("STORM_RPS", "400"))
 # "infer": KServe infer endpoint (mock Triton). "generate": Triton generate extension, required by the
 # decoupled vLLM backend of a real Triton server.
 INFER_MODE = os.getenv("INFER_MODE", "infer")
-# Real engine: restore this max_num_seqs through the agent before the test (0 = use the mock reset).
+# Restore this max_num_seqs through the agent before the test, so the run is repeatable (the mock reads
+# model.json like the real engine). 0 = keep the current configuration.
 RESET_SEQS = int(os.getenv("RESET_SEQS", "0"))
 RESET_GPU_MEMORY = float(os.getenv("RESET_GPU_MEMORY", "0.4"))
 # Absolute latency bound for "restored after hot-reload" (the mock is much faster than a real GPU engine).
@@ -68,6 +72,7 @@ async def send_inference_request(client: httpx.AsyncClient) -> float:
                     "text_input": "Analyze Q3 tech market earnings and inflation impact.",
                     "parameters": {"stream": False, "temperature": 0, "max_tokens": GEN_MAX_TOKENS, "ignore_eos": True},
                 },
+                headers=INFER_HEADERS,
                 timeout=120.0,
             )
         else:
@@ -84,6 +89,7 @@ async def send_inference_request(client: httpx.AsyncClient) -> float:
             resp = await client.post(
                 f"{TRITON_URL}/v2/models/{MODEL_NAME}/infer",
                 json=payload,
+                headers=INFER_HEADERS,
                 timeout=5.0
             )
         latency_ms = (time.perf_counter() - start) * 1000.0
@@ -194,6 +200,7 @@ async def trigger_reconfiguration(strategy: str) -> bool:
             resp = await client.post(
                 f"{MCP_AGENT_URL}/reconfigure",
                 json={"strategy": strategy},
+                headers=AGENT_HEADERS,
                 timeout=300.0  # a real vLLM engine needs a while to unload and load the model
             )
             print(f"   [OK] Odpowiedz MCP Agenta: {resp.status_code} - {resp.text}")
@@ -229,23 +236,16 @@ async def main():
 
     # 0. Przywrocenie stanu bazowego, zeby test byl powtarzalny.
     if RESET_SEQS > 0:
-        # Prawdziwy silnik: ustaw max_num_seqs przez agenta (hot-reload) i poczekaj na model.
+        # Ustaw max_num_seqs przez agenta (zweryfikowany hot-reload) i poczekaj na model.
         async with httpx.AsyncClient() as client:
             try:
                 resp = await client.post(f"{MCP_AGENT_URL}/reconfigure/dynamic",
                                          json={"target_seqs": RESET_SEQS, "gpu_memory": RESET_GPU_MEMORY},
-                                         timeout=300.0)
+                                         headers=AGENT_HEADERS, timeout=300.0)
                 print(f"[RESET] max_num_seqs={RESET_SEQS}: {resp.status_code}")
             except Exception as e:
                 print(f"[RESET] blad: {e}")
         await wait_model_ready()
-    else:
-        # Mock Triton: endpoint pomocniczy (prawdziwy Triton go nie ma, blad jest ignorowany).
-        async with httpx.AsyncClient() as client:
-            try:
-                await client.post(f"{TRITON_URL}/_mock/reset", timeout=5.0)
-            except Exception:
-                pass
 
     # 1. Warm-up / Sprawdzenie dostepnosci
     async with httpx.AsyncClient() as client:

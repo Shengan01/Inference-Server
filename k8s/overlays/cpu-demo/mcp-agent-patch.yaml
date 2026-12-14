@@ -1,0 +1,7 @@
+# The agent writes model.json on the volume the mock Triton reads it from.
+- op: replace
+  path: /spec/template/spec/volumes/0
+  value:
+    name: config-volume
+    persistentVolumeClaim:
+      claimName: model-config

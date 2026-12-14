@@ -20,23 +20,43 @@ data:
               summary: "Triton Inference Server is down"
               description: "Triton target has been unreachable for more than 10 seconds."
 
-          - alert: HighInferenceLatency
-            expr: (sum(rate(nv_inference_request_duration_us[15s])) / (sum(rate(nv_inference_request_success[15s])) + 0.001)) / 1000 > 50
+          # Latency from the engine itself. Triton's own request duration does not cover generation for
+          # the decoupled vLLM model, and Triton cannot see vLLM's queue, so neither is used.
+          - alert: HighTimeToFirstToken
+            expr: histogram_quantile(0.95, sum by (le) (rate(vllm:time_to_first_token_seconds_bucket[30s]))) > 1
             for: 15s
             labels:
               severity: warning
             annotations:
-              summary: "High inference latency detected"
-              description: "Average latency per request is exceeding 50ms under current load."
+              summary: "p95 time to first token above 1 s"
+              description: "Requests wait for their first token longer than the SLO (p95 over 30 s)."
 
-          - alert: HighInferenceQueueDepth
-            expr: sum(rate(nv_inference_queue_duration_us[15s])) / sum(rate(nv_inference_request_success[15s])) > 100000
+          - alert: HighTimePerOutputToken
+            expr: histogram_quantile(0.95, sum by (le) (rate(vllm:time_per_output_token_seconds_bucket[30s]))) > 0.05
             for: 15s
             labels:
               severity: warning
             annotations:
-              summary: "Inference queue latency build-up"
-              description: "Requests are spending over 100ms on average waiting in the Triton execution queue."
+              summary: "p95 time per output token above 50 ms"
+              description: "Token generation is slower than the SLO (p95 over 30 s)."
+
+          - alert: RequestsWaitingInEngine
+            expr: min_over_time(sum(vllm:num_requests_waiting)[15s:1s]) > 0
+            for: 15s
+            labels:
+              severity: warning
+            annotations:
+              summary: "Requests waiting in the vLLM queue"
+              description: "vLLM has had requests waiting for a free sequence slot (max_num_seqs) for 30 s."
+
+          - alert: EngineMetricsMissing
+            expr: up{job="vllm"} == 0
+            for: 30s
+            labels:
+              severity: critical
+            annotations:
+              summary: "vLLM engine metrics unavailable"
+              description: "No engine metrics: the model is not loaded, the engine died, or a reload is in progress."
 
           - alert: GPUMemorySaturation
             expr: (nv_gpu_memory_used_bytes / nv_gpu_memory_total_bytes) > 0.85

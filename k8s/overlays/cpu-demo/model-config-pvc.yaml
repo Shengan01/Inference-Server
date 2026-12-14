@@ -1,0 +1,15 @@
+# model.json shared by the mock Triton (reads it on every load, like the vLLM backend) and the agent
+# (writes it). Both pods run on the single CPU node, so ReadWriteOnce is enough.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: model-config
+  namespace: inference-monitoring
+  labels:
+    app.kubernetes.io/name: model-config
+    app.kubernetes.io/part-of: inference-monitoring
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 10Mi

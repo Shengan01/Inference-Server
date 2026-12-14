@@ -8,6 +8,13 @@ resources:
   - model-storage.yaml
   - triton-deployment.yaml
 
+# Python-based Triton backend: stock vLLM backend + vLLM engine metrics on :8003 (also used by
+# scripts/engine_up.sh, so the cluster and the Docker harness run the same code).
+configMapGenerator:
+  - name: vllm-obs-backend
+    files:
+      - vllm_obs/model.py
+
 patches:
   - path: mcp-agent-patch.yaml
     target:

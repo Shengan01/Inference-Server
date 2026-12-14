@@ -32,6 +32,14 @@ data:
         metrics_path: /metrics
         scrape_interval: 1s
 
+      # vLLM engine metrics (TTFT, time per output token, running/waiting requests, KV cache usage),
+      # served by the vllm_obs backend (real engine) or the mock (labelled mock="true").
+      - job_name: 'vllm'
+        static_configs:
+          - targets: ['triton-service:8003']
+        metrics_path: /metrics
+        scrape_interval: 1s
+
       - job_name: 'mcp_agent_config'
         static_configs:
           - targets: ['mcp-agent-service:5000']

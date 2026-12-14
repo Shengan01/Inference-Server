@@ -10,7 +10,6 @@ import argparse
 import asyncio
 import json
 import os
-import platform
 import statistics
 import subprocess
 import sys
@@ -53,7 +52,7 @@ async def main(args):
     report = {
         "what": "Downtime of one verified reload (unload request -> first successful generate), real engine",
         "engine": "tritonserver 24.06-vllm-python-py3, vLLM 0.4.3, Qwen2-0.5B-Instruct GPTQ INT4, enforce_eager",
-        "gpu": gpu.stdout.strip(), "host": platform.node(), "date": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "gpu": gpu.stdout.strip(), "date": time.strftime("%Y-%m-%d %H:%M:%S"),
         "configs": "alternating max_num_seqs 64 / 32, gpu_memory_utilization 0.4",
         "successes": len(ok), "attempts": len(runs),
         "downtime_s": summary([r["downtime_s"] for r in ok]),

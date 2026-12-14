@@ -24,4 +24,6 @@ spec:
         - protocol: TCP
           port: 8002
         - protocol: TCP
+          port: 8003
+        - protocol: TCP
           port: 5000

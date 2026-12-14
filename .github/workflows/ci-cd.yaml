@@ -42,7 +42,7 @@ jobs:
         run: shellcheck scripts/*.sh
 
       - name: "Python syntax check"
-        run: python3 -m py_compile mcp_agent/server.py scripts/test_k8s_simulation.py scripts/mock_triton_server.py
+        run: python3 -m py_compile mcp_agent/server.py scripts/test_k8s_simulation.py k8s/overlays/cpu-demo/mock_triton_server.py
 
       - name: "Install kubeconform"
         run: |
@@ -59,6 +59,23 @@ jobs:
             echo "::endgroup::"
           done
           kubeconform -summary -strict k8s/tests/ k8s/examples/
+
+  # ========================================================
+  # STAGE 1b: UNIT TESTS (executor, auth, MCP protocol, mock; no GPU)
+  # Engine tests (tests/engine, real Triton on a GPU) are run locally: see README.
+  # ========================================================
+  unit-tests:
+    name: "Unit tests (pytest)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: "Install"
+        run: pip install -r mcp_agent/requirements.txt pytest pytest-asyncio
+      - name: "pytest"
+        run: python -m pytest -q
 
   # ========================================================
   # STAGE 2: SECURITY SCANNING OF MANIFESTS (TRIVY)
@@ -106,7 +123,7 @@ jobs:
   integration-test:
     name: "Deploy to kind & run test procedure"
     runs-on: ubuntu-latest
-    needs: lint-and-validate
+    needs: [lint-and-validate, unit-tests]
     steps:
       - uses: actions/checkout@v4
 

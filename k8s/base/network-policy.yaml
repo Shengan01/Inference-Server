@@ -69,6 +69,8 @@ spec:
         - protocol: TCP
           port: 8002
         - protocol: TCP
+          port: 8003
+        - protocol: TCP
           port: 8000
     # Allow Prometheus to scrape MCP Agent
     - to:
@@ -145,9 +147,12 @@ spec:
       ports:
         - protocol: TCP
           port: 5000
-    # Ingress or simulation can send reconfigure requests
+    # REST and MCP through the Ingress only (bearer tokens required); not open to every namespace.
+    # The in-cluster test generator is allowed by k8s/tests/loadgen-networkpolicy.yaml.
     - from:
-        - namespaceSelector: {}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
       ports:
         - protocol: TCP
           port: 5000
@@ -160,7 +165,7 @@ spec:
       ports:
         - protocol: TCP
           port: 9090
-    # MCP agent triggers hot-reload on Triton
+    # MCP agent reloads the model and verifies it (8000), and reads GPU memory before a reload (8002)
     - to:
         - podSelector:
             matchLabels:
@@ -168,6 +173,8 @@ spec:
       ports:
         - protocol: TCP
           port: 8000
+        - protocol: TCP
+          port: 8002
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -190,7 +197,9 @@ spec:
       ports:
         - protocol: TCP
           port: 8002
-    # MCP agent reloads model or checks health
+        - protocol: TCP
+          port: 8003
+    # MCP agent reloads the model, verifies it, reads GPU memory
     - from:
         - podSelector:
             matchLabels:
@@ -198,14 +207,17 @@ spec:
       ports:
         - protocol: TCP
           port: 8000
-    # Ingress or simulation client sends inference requests
+        - protocol: TCP
+          port: 8002
+    # Inference through the Ingress only (it routes generate and readiness); not open to every namespace.
+    # No policy allows gRPC (8001).
     - from:
-        - namespaceSelector: {}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
       ports:
         - protocol: TCP
           port: 8000
-        - protocol: TCP
-          port: 8001
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

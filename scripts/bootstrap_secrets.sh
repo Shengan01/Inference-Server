@@ -2,6 +2,8 @@
 # Creates the secrets that are intentionally NOT stored in Git:
 #   - grafana-secret : Grafana admin credentials (random password)
 #   - inference-tls  : self-signed certificate for the Ingress host
+#   - triton-api-keys: Triton restricted-API keys (infer-key, admin-key)
+#   - agent-tokens   : bearer tokens of the agent (read-token, control-token)
 #   - grafana-admin  : (only with OPERATOR_PROFILE=true) credentials for the
 #                      kube-prometheus-stack Grafana, namespace "monitoring"
 # Idempotent: existing secrets are left untouched.
@@ -34,6 +36,28 @@ else
     kubectl -n "$NAMESPACE" create secret tls inference-tls \
         --cert="$TMP/tls.crt" --key="$TMP/tls.key"
     echo "inference-tls created (self-signed for $HOST)"
+fi
+
+# Triton restricted-API keys (--http-restricted-api / --grpc-restricted-protocol):
+#   infer-key: header required on inference; admin-key: header required on model management.
+if kubectl -n "$NAMESPACE" get secret triton-api-keys >/dev/null 2>&1; then
+    echo "triton-api-keys already exists - skipping"
+else
+    kubectl -n "$NAMESPACE" create secret generic triton-api-keys \
+        --from-literal=infer-key="$(openssl rand -hex 24)" \
+        --from-literal=admin-key="$(openssl rand -hex 24)"
+    echo "triton-api-keys created"
+fi
+
+# Bearer tokens of the autonomic agent (REST and MCP): read (status, config) and control (changes, MCP).
+if kubectl -n "$NAMESPACE" get secret agent-tokens >/dev/null 2>&1; then
+    echo "agent-tokens already exists - skipping"
+else
+    kubectl -n "$NAMESPACE" create secret generic agent-tokens \
+        --from-literal=read-token="$(openssl rand -hex 24)" \
+        --from-literal=control-token="$(openssl rand -hex 24)"
+    echo "agent-tokens created. Read the control token with:"
+    echo "  kubectl -n $NAMESPACE get secret agent-tokens -o jsonpath='{.data.control-token}' | base64 -d"
 fi
 
 if [ "${OPERATOR_PROFILE:-false}" = "true" ]; then
