@@ -1,5 +1,5 @@
-"""Triton Python-based backend "vllm_obs": the stock vLLM backend plus vLLM's own engine metrics, and a
-faster shutdown poll (see await_shutdown).
+"""Triton Python-based backend "vllm_obs": the stock vLLM backend plus vLLM's own engine metrics, a
+faster shutdown poll (see await_shutdown) and completion of cancelled requests (see generate).
 
 Triton 24.06's vLLM backend (vLLM 0.4.3) reports no engine metrics, and Triton's own request duration
 does not cover generation for this decoupled model. vLLM does keep its metrics (time to first token,
@@ -47,6 +47,24 @@ class TritonPythonModel(_stock.TritonPythonModel):
     def initialize(self, args):
         super().initialize(args)
         threading.Thread(target=_serve_metrics, args=(self.logger,), daemon=True).start()
+
+    async def generate(self, request):
+        """The stock generate, plus the final flag for a cancelled request.
+
+        When a client goes away mid-stream (a timeout under overload), the stock 24.06 code aborts the
+        request in vLLM and breaks out of its loop without sending TRITONSERVER_RESPONSE_COMPLETE_FINAL.
+        Triton then counts the request as in flight forever, and the next unload never finishes: the model
+        stays UNLOADING. Reproduced by tests/engine/test_engine.py::test_reload_after_cancelled_streaming_requests.
+        """
+        sender = request.get_response_sender()
+        try:
+            await super().generate(request)
+        finally:
+            if sender.is_cancelled():
+                try:
+                    sender.send(flags=_stock.pb_utils.TRITONSERVER_RESPONSE_COMPLETE_FINAL)
+                except Exception:  # noqa: BLE001 - the final flag was already sent
+                    pass
 
     async def await_shutdown(self):
         """Same as the stock 24.06 coroutine, but it polls every SHUTDOWN_POLL_S instead of every 5 s.

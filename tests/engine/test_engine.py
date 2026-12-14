@@ -141,3 +141,29 @@ async def test_restore_lkg_after_external_unload(engine):
     assert await client.model_ready()
     await client.generate("Say hi", 4)
     print(f"restore after external unload: {res.duration_s:.2f} s, timings {res.details['timings_s']}")
+
+
+async def test_reload_after_cancelled_streaming_requests(engine):
+    """Clients that give up mid-stream (timeouts under overload) must not block the next unload.
+
+    Triton 24.06's vLLM backend aborts a cancelled request but never sends the final response flag, so
+    Triton keeps waiting for it and the model stays UNLOADING. vllm_obs completes cancelled requests.
+    """
+    client, store, ex, keys = engine
+    url = f"{HTTP}/v2/models/finance-qwen/generate_stream"
+    body = {"text_input": "Write a long story about markets.", "stream": True,
+            "parameters": {"max_tokens": 900, "temperature": 0, "ignore_eos": True}}
+
+    async def start_and_drop():
+        async with httpx.AsyncClient(timeout=60) as http:
+            async with http.stream("POST", url, json=body, headers={"infer-key": keys["INFER_KEY"]}) as r:
+                async for line in r.aiter_lines():
+                    if line.startswith("data:"):
+                        return  # leaving the block closes the connection mid-stream
+
+    await asyncio.gather(*(start_and_drop() for _ in range(8)))
+    await asyncio.sleep(2)
+    ex.settings.drain_timeout_s = 60
+    res = await ex.apply(EngineConfig(16, 0.4), reason="reload after cancelled requests")
+    assert res.success, res.to_dict()["message"]
+    assert await client.model_state() == "READY"

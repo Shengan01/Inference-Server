@@ -64,7 +64,10 @@ up() {
     seed
     # shellcheck disable=SC1091
     . "$ENGINE_DIR/secrets.env"
-    docker run -d --name "$NAME" --gpus all --shm-size=2g \
+    # nofile: Docker's default soft limit (1024) is exhausted by ~1000 open streaming requests under overload,
+    # which Kubernetes runtimes do not impose; capped logs keep a flood of warnings from filling the disk.
+    docker run -d --name "$NAME" --gpus all --shm-size=2g --ulimit nofile=65536:65536 \
+        --log-opt max-size=200m --log-opt max-file=2 \
         -p "$HTTP_PORT:8000" -p "$METRICS_PORT:8002" -p "$VLLM_PORT:8003" \
         -v "$REPO:/model_repository" \
         -v "$ROOT/k8s/overlays/gpu/vllm_obs:/opt/tritonserver/backends/vllm_obs:ro" \
