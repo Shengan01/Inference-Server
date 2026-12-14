@@ -67,8 +67,8 @@ within the SLO if its first token arrives within 1 s and each further token with
 | 0–60 s | 4 rps | 100% | |
 | 60–90 s | 16 rps | 4.6% | requests queue at the cap; proposals pass hysteresis |
 | 90–120 s | 16 rps | 0% | reload 8 → 16, verified (33 s, including the old engine draining its queue) |
-| 120–150 s | 16 rps | 61.5% | |
-| 150–300 s | 16 rps | 97–100% | recovered |
+| 120–150 s | 16 rps | 62.1% | |
+| 150–300 s | 16 rps | 89.5–100% | recovered |
 | 300–360 s | 4 rps | 100% | |
 
 Overall 72.5% of the 4257 requests were within the SLO; 504 failed, mostly during the reload
@@ -107,7 +107,7 @@ The fault tests run on the real engine:
 
 **One GPU means every reload is downtime**: Triton returns 404 while the model is unloaded.
 
-Two engine bugs were found and fixed on the way:
+Two problems in the stock backend were found and worked around in the `vllm_obs` wrapper (not upstream):
 - The stock backend polls its shutdown flag every 5 s. `vllm_obs` polls every 0.1 s, which cut the
   downtime from 13.95 s to 9.94 s.
 - Clients that time out cancel their streams, and Triton 24.06's vLLM backend never completed those

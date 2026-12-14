@@ -22,7 +22,7 @@ decisions are in [SPEC.md](SPEC.md).
 | INT4 vs fp16 of the fine-tuned model | −0.003 accuracy (not significant), half the weight memory |
 | Verified reload, idle engine | median **9.9 s** downtime (20/20). One GPU means every reload is downtime |
 | Corrupt weights deployed | rolled back automatically in 16 s |
-| Load spike, 4 → 16 requests/s, engine at cap 8 | agent reloads to cap 16 within 30 s; 98–100% of requests back within SLO a minute later |
+| Load spike, 4 → 16 requests/s, engine at cap 8 | agent starts reloading to cap 16 about 30 s into the spike; back within SLO about 90 s after it began. Requests sent during the reload fail |
 | LLM policy (CPU, `qwen2.5:3b`) | 2.1 s per decision, no GPU memory used |
 
 ---
@@ -292,7 +292,7 @@ The cluster path was not re-run for the measurements in this README; they come f
 - **The LLM policy agrees with the rules on recorded states,** but was tuned on them and has not driven
   the real engine under live traffic.
 - **Triton 24.06 / vLLM 0.4.3:** the image is old. The `vllm_obs` backend works around the missing
-  metrics and two shutdown bugs.
+  metrics and two shutdown problems.
 - **Not done:** copying new weights to the cluster's model volume.
 
 ---
