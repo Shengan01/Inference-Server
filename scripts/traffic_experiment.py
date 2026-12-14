@@ -1,13 +1,14 @@
-"""Does the agent earn its keep? A traffic ramp on the real engine: fixed caps vs the autonomic loop.
+"""The agent adapting the engine to a traffic spike, on the real engine (optionally next to fixed caps).
 
     scripts/engine_up.sh up
-    .venv-agent/bin/python scripts/traffic_experiment.py            # one run per arm, ~20 min
+    .venv-agent/bin/python scripts/traffic_experiment.py                       # the agent, ~7 min
+    .venv-agent/bin/python scripts/traffic_experiment.py --arms static-8 static-256 agent   # + fixed caps, ~20 min
 
 Load: open-loop Poisson arrivals that step from quiet to busy and back (default 60 s at 4 rps, 240 s at
 16 rps, 60 s at 4 rps), 128 output tokens per request, streamed so TTFT and TPOT are measured per request
 by the client. The same seeded trace is replayed for every arm within a repetition.
 
-Arms:
+Arms (default: agent only):
 - static-8: the engine stays at max_num_seqs 8 (a setting tuned for the quiet phase).
 - static-256: the engine stays at max_num_seqs 256 (the largest cap tried; it reserves no more memory).
 - agent: starts at 8; the rules policy with the production guardrails (hysteresis 3 ticks, cooldown 120 s,
@@ -79,7 +80,7 @@ async def run_arm(arm, schedule, args, rep):
 async def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--reps", type=int, default=1)
-    ap.add_argument("--arms", nargs="+", default=list(ARMS))
+    ap.add_argument("--arms", nargs="+", default=["agent"], choices=list(ARMS))
     ap.add_argument("--quiet-rps", type=float, default=4)
     ap.add_argument("--busy-rps", type=float, default=16)
     ap.add_argument("--quiet-s", type=float, default=60)

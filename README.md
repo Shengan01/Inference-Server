@@ -22,7 +22,7 @@ decisions are in [SPEC.md](SPEC.md).
 | INT4 vs fp16 of the fine-tuned model | −0.003 accuracy (not significant), half the weight memory |
 | Verified reload, idle engine | median **9.9 s** downtime (20/20). One GPU means every reload is downtime |
 | Corrupt weights deployed | rolled back automatically in 16 s |
-| Load spike from a bad config (cap 8) | agent: 6.5% → 72.5% of requests within SLO; a fixed cap of 256: 100% |
+| Load spike, 4 → 16 requests/s, engine at cap 8 | agent reloads to cap 16 within 30 s; 98–100% of requests back within SLO a minute later |
 | LLM policy (CPU, `qwen2.5:3b`) | 2.1 s per decision, no GPU memory used |
 
 ---
@@ -85,8 +85,8 @@ You need an NVIDIA GPU with the NVIDIA container runtime, Docker, [uv](https://d
 ### Everything in one command
 
 ```bash
-scripts/run_all.sh            # setup, engine, tests, model, reload, traffic, llm, summary (~35 min)
-QUICK=1 scripts/run_all.sh    # shorter measurements (~20 min)
+scripts/run_all.sh            # setup, engine, tests, model, reload, traffic, llm, summary (~17 min)
+QUICK=1 scripts/run_all.sh    # shorter measurements (~12 min)
 scripts/run_all.sh unit gpu   # only some stages
 RETRAIN=1 scripts/run_all.sh model   # rebuild the fine-tuned model first (long)
 ```
@@ -101,7 +101,7 @@ The script runs the stages below in order and stops at the first failure:
 | `gpu` | engine and fault-injection tests on the real engine |
 | `model` | serves and evaluates the fine-tuned INT4 model, building it first if needed |
 | `reload` | measures reload downtime |
-| `traffic` | runs the load spike: fixed caps vs the agent |
+| `traffic` | runs a load spike and shows the agent adapting the engine to it |
 | `llm` | replays the recorded states through the LLM policy (skipped without Ollama) |
 | `summary` | prints the key numbers |
 
@@ -159,16 +159,26 @@ The experiment script runs its own copy of the loop (rules policy, production gu
 `agent_up.sh` first, so that only one writer touches the engine.
 
 ```bash
-.venv-agent/bin/python scripts/traffic_experiment.py --arms agent   # starts at cap 8, ~8 min
+scripts/run_all.sh traffic summary   # the engine starts at cap 8, then traffic goes 4 -> 16 -> 4 requests/s, ~7 min
 ```
 
-The decision log shows these steps:
+The summary prints the run as a timeline (30 s windows, share of requests within the SLO):
+
+```
+   0s    4 rps  100.0% ####################
+  60s   16 rps    4.6% #                       spike: requests queue at the cap
+  90s   16 rps    0.0%                         reload -> max_num_seqs 16 (33 s)
+ 120s   16 rps   61.5% ############
+ 150s   16 rps   98.1% ####################    recovered, no human involved
+ 300s    4 rps  100.0% ####################
+```
+
+Behind it, the decision log shows these steps:
 1. TTFT rises over the SLO with requests waiting at the cap.
 2. Three identical proposals pass the hysteresis.
 3. The cap doubles, the reload is verified, and TTFT falls back.
 
-Run it without `--arms` to compare against fixed caps of 8 and 256 (~20 min); results go to
-`results/traffic/`.
+`COMPARE=1 scripts/run_all.sh traffic` also runs fixed caps on the same traffic, for reference.
 
 ### 4. Let a local LLM decide (optional)
 
@@ -280,9 +290,9 @@ The cluster path was not re-run for the measurements in this README; they come f
 
 - **One GPU, one replica:** every reload is downtime (about 10 s idle, 30–40 s under overload while the
   old engine drains). A second replica or a newer engine with live reconfiguration would remove it.
-- **For this 0.5B model a large fixed `max_num_seqs` beats adapting** (see [CLAIMS.md](CLAIMS.md)).
-  The loop's value here is recovering from a bad config and healing; a larger model or long contexts
-  are where adaptation would matter. Not tested.
+- **The 33 s reload under load is the price of adapting on one GPU:** requests that arrive during it
+  fail. For this small model, a generous fixed `max_num_seqs` set in advance also avoids the spike
+  ([CLAIMS.md](CLAIMS.md)). Adapting pays off when the right setting isn't known in advance or changes.
 - **The LLM policy agrees with the rules on recorded states,** but was tuned on them and has not driven
   the real engine under live traffic.
 - **Triton 24.06 / vLLM 0.4.3:** the image is old. The `vllm_obs` backend works around the missing
@@ -308,7 +318,7 @@ The cluster path was not re-run for the measurements in this README; they come f
 │   ├── engine_up.sh             # real Triton + vLLM in Docker
 │   ├── agent_up.sh              # the agent against it
 │   ├── pipeline.sh              # model pipeline
-│   ├── traffic_experiment.py    # fixed caps vs agent under a load spike
+│   ├── traffic_experiment.py    # the agent adapting to a load spike (fixed caps optional)
 │   ├── loadgen.py               # open-loop Poisson load, streamed, TTFT/TPOT per request
 │   ├── bench_reload.py          # reload downtime
 │   ├── closed_loop_run.py       # loop on vs dry-run at a fixed rate

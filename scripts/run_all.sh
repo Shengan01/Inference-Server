@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # One command for the whole project on one GPU: environment, engine, tests, model, measurements, summary.
 #
-#   scripts/run_all.sh                  # every stage, ~35 min (uses the fine-tuned model if already built)
-#   QUICK=1 scripts/run_all.sh          # shorter measurements, ~20 min
+#   scripts/run_all.sh                  # every stage, ~17 min (uses the fine-tuned model if already built)
+#   QUICK=1 scripts/run_all.sh          # shorter measurements, ~12 min
+#   COMPARE=1 scripts/run_all.sh traffic   # also run fixed caps 8 and 256 on the same traffic (+13 min)
 #   scripts/run_all.sh unit gpu         # only the stages named
 #   RETRAIN=1 scripts/run_all.sh model  # rebuild the model: QLoRA -> merge -> GPTQ INT4 -> eval (long)
 #
@@ -13,7 +14,7 @@
 #   gpu      engine and fault-injection tests on the real engine
 #   model    serve the fine-tuned GPTQ INT4 model (builds it first if missing or RETRAIN=1) and evaluate it
 #   reload   reload downtime of verified changes
-#   traffic  load spike: fixed caps 8 and 256 vs the agent starting at 8
+#   traffic  load spike: the agent starts at a small cap and adapts the engine to it
 #   llm      the LLM policy's decisions on the agent's recorded states (needs Ollama; skipped without it)
 #   summary  key numbers from this run
 #
@@ -78,8 +79,9 @@ do_model() {
 }
 
 do_traffic() {
-  local args=()
-  [ "$QUICK" = 1 ] && args=(--quiet-s 30 --busy-s 150)
+  local args=(--arms agent)
+  [ "${COMPARE:-0}" = 1 ] && args=(--arms static-8 static-256 agent)
+  [ "$QUICK" = 1 ] && args+=(--quiet-s 30 --busy-s 210)
   TRAFFIC_OUT="$RUN/traffic" "$PY" scripts/traffic_experiment.py "${args[@]}"
 }
 
@@ -110,6 +112,19 @@ r = load(f"{run}/reload_downtime.json")
 if r:
     d = r["downtime_s"]
     print(f"reload   {r['successes']}/{r['attempts']} verified, downtime median {d['median']} s, p95 {d['p95']} s")
+a = load(f"{run}/traffic/agent_rep0.json")
+if a:
+    busy_from = a["schedule"][0][0]
+    busy_to = busy_from + a["schedule"][1][0]
+    print("traffic  the agent under a load spike (30 s windows; requests within the SLO):")
+    for w in a["windows"]:
+        if not w["sent"]:
+            continue
+        rate = a["schedule"][1][1] if busy_from <= w["from_s"] < busy_to else a["schedule"][0][1]
+        events = [f"reload -> max_num_seqs {c['config']['max_num_seqs']} ({c['downtime_s']} s)"
+                  for c in a["changes"] if c["t_s"] is not None and w["from_s"] <= c["t_s"] < w["from_s"] + 30]
+        bar = "#" * round(20 * w["slo_attainment"])
+        print(f"         {w['from_s']:4.0f}s {rate:4.0f} rps  {w['slo_attainment']:6.1%} {bar:20s} {'; '.join(events)}")
 s = load(f"{run}/traffic/summary.json")
 if s:
     for arm, v in s["arms"].items():
