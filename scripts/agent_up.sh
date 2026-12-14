@@ -15,7 +15,13 @@ if [ ! -f "$ENGINE_DIR/agent.env" ]; then
   umask 077
   printf 'AGENT_READ_TOKEN=%s\nAGENT_CONTROL_TOKEN=%s\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > "$ENGINE_DIR/agent.env"
 fi
-set -a; . "$ENGINE_DIR/secrets.env"; . "$ENGINE_DIR/agent.env"; set +a
+# The key files are generated, not in Git, so shellcheck cannot follow them.
+set -a
+# shellcheck source=/dev/null
+. "$ENGINE_DIR/secrets.env"
+# shellcheck source=/dev/null
+. "$ENGINE_DIR/agent.env"
+set +a
 export TRITON_URL=http://localhost:18000 TRITON_METRICS_URL=http://localhost:18002/metrics \
   ENGINE_METRICS_URL=http://localhost:18003/metrics TRITON_ADMIN_KEY="$ADMIN_KEY" TRITON_INFER_KEY="$INFER_KEY" \
   MODEL_JSON_PATH="$ENGINE_DIR/repo/finance-qwen/1/model.json" PROMETHEUS_URL=${PROMETHEUS_URL:-http://127.0.0.1:9} \
