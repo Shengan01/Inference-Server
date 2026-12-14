@@ -2,7 +2,8 @@
 
 It behaves like the real server where it matters for the executor:
 - load reads the real model.json from disk, as the vLLM backend does, and fails for configs in
-  `bad_seqs` (stands in for bad engine arguments or CUDA OOM);
+  `bad_seqs` (stands in for bad engine arguments) or whose budget does not fit next to `other_used`
+  (CUDA OOM);
 - unload makes the model unready; generate works only while a model is loaded;
 - restricted APIs: repository calls need `admin-key`, generate needs `infer-key` (403 otherwise);
 - GPU memory is reported on the metrics endpoint like nv_gpu_memory_* (or not at all).
@@ -88,7 +89,8 @@ class FakeTriton:
                         self.loading = False
                 with open(self.model_json_path) as f:
                     doc = json.load(f)
-                if doc["max_num_seqs"] in self.bad_seqs:
+                if doc["max_num_seqs"] in self.bad_seqs or \
+                        self.other_used + doc["gpu_memory_utilization"] * TOTAL > TOTAL:
                     self.loaded = None
                     return httpx.Response(400, json={"error": "failed to load 'finance-qwen': CUDA out of memory"})
                 self.loaded = doc
