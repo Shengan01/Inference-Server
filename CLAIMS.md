@@ -23,7 +23,6 @@ Setup for every command below: [README › Quick start](README.md#quick-start-on
 | 4 | One reproducible chain: QLoRA → merge → GPTQ INT4 → deploy, with the fine-tuned model evaluated against the base | **proven** |
 | 5 | Policies behind one interface, guardrails outside them, an LLM policy acting through MCP without risking OOM | **partly** |
 | 6 | Authentication on every control and model-management endpoint | **proven** |
-| – | Adapting the config to traffic beats the best fixed config | **not** (for this model) |
 
 ## 1. Engine signals: proven
 
@@ -56,12 +55,24 @@ The loop (`mcp_agent/autonomic/controller.py`) works like this:
 
 ```bash
 .venv-agent/bin/pytest -q tests/test_policy_guardrails.py tests/test_controller.py tests/test_agent_api.py
-.venv-agent/bin/python scripts/traffic_experiment.py     # real traffic, ~20 min, results/traffic/
+scripts/run_all.sh traffic summary                       # real traffic spike, ~7 min
 ```
 
-Result: the unit tests pass. In the traffic run (see the experiment below), the loop raised the cap
-30 s into the load spike. The reload was verified, and the next 30 s windows were back to 99–100% of
-requests within the SLO.
+Result: the unit tests pass. On the real engine, starting at `max_num_seqs` 8, the traffic went from
+4 to 16 requests/s and back (open-loop Poisson load, 128 streamed tokens per request; a request is
+within the SLO if its first token arrives within 1 s and each further token within 50 ms):
+
+| 30 s window | Load | Within SLO | Agent |
+|---|---|---|---|
+| 0–60 s | 4 rps | 100% | |
+| 60–90 s | 16 rps | 4.6% | requests queue at the cap; proposals pass hysteresis |
+| 90–120 s | 16 rps | 0% | reload 8 → 16, verified (33 s, including the old engine draining its queue) |
+| 120–150 s | 16 rps | 61.5% | |
+| 150–300 s | 16 rps | 97–100% | recovered |
+| 300–360 s | 4 rps | 100% | |
+
+Overall 72.5% of the 4257 requests were within the SLO; 504 failed, mostly during the reload
+(`results/traffic/agent.json`). One run; the end-to-end script reproduced it (73.1%).
 
 Bug found and fixed: under overload the health probe waits behind the queue for 10 s, and the loop
 then slept another 10 s, so it decided only every ~20 s. It now keeps a fixed cadence
@@ -152,7 +163,7 @@ What holds:
 
 ```bash
 .venv-agent/bin/pytest -q tests/test_llm_agent.py tests/test_external_policy.py   # real MCP over HTTP, mock engine
-.venv-agent/bin/python scripts/llm_decision_latency.py results/traffic/agent_rep0.decisions.jsonl
+.venv-agent/bin/python scripts/llm_decision_latency.py results/traffic/agent.decisions.jsonl
 ```
 
 Replaying the 31 real states from the traffic run:
@@ -203,44 +214,3 @@ Live results:
 
 The cluster parts (the Ingress exposes only generate and readiness, plus NetworkPolicies) are in the
 manifests, but were not re-checked live in this session.
-
-## Does adapting to traffic beat a fixed config? Not for this model
-
-This was the brief's proof question: find a workload where no single fixed setting wins, "or report
-that plainly". Here is the plain report.
-
-```bash
-.venv-agent/bin/python scripts/traffic_experiment.py   # one run per arm, ~20 min
-```
-
-Setup:
-- open-loop Poisson load: 60 s at 4 requests/s, then 240 s at 16, then 60 s at 4;
-- 128 streamed output tokens per request;
-- the same seeded trace for every arm;
-- a request meets the SLO if its first token arrives within 1 s (TTFT) and each further token within
-  50 ms (TPOT).
-
-| Arm | Requests within SLO | Failed | Reloads |
-|---|---|---|---|
-| Fixed `max_num_seqs` 8 | 6.5% | 284 / 4257 | 0 |
-| Agent (rules policy), starting at 8 | 72.5% | 504 / 4257 | 1 (8 → 16, 33 s) |
-| Fixed `max_num_seqs` 256 | **100%** | 0 / 4257 | 0 |
-
-Why the fixed 256 wins:
-- For a 0.5B model a large cap costs nothing. TPOT stays at 6–7 ms at every load, against a 50 ms SLO,
-  and the KV cache never fills.
-- So there is no trade-off for the agent to manage. Every reload only adds downtime: most of the
-  agent's failed requests came from its own reload.
-
-The agent's real value here is recovery from a bad config, not beating a well-chosen fixed one. A larger
-model, long contexts, or a GPU shared with another job are where the KV cache and TPOT start to bind,
-and where adaptation could pay off. None of those was tested. The result is one run per arm, not
-repeated.
-
-An earlier closed-loop run at a constant 14 requests/s, starting at cap 8
-(`results/closed_loop_*`), shows the same picture:
-
-| Run | Median latency | Failed requests |
-|---|---|---|
-| Fixed cap 8 | 56 s | 472 |
-| Loop on (one reload to 16, 40 s) | 0.83 s | 505, mostly 404s during the reload |

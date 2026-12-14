@@ -1,7 +1,7 @@
 """Decision latency of the LLM policy on the CPU, on real inputs: every state the rules agent saw in the traffic
 experiment is replayed through the local model (no engine changes are made).
 
-    .venv-agent/bin/python scripts/llm_decision_latency.py results/traffic/agent_rep0.decisions.jsonl [out.json]
+    .venv-agent/bin/python scripts/llm_decision_latency.py results/traffic/agent.decisions.jsonl [out.json]
 
 Writes results/llm_decision_latency.json: per state, the LLM's action and latency next to the rules policy's
 proposal, plus whether Ollama kept the model on the CPU (`ollama ps`).

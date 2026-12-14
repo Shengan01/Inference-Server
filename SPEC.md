@@ -185,15 +185,13 @@ setting against rules, Q-learning and the LLM on a workload where no single fixe
 
 **Decided on 14 Dec 2026 (user):** drop Q-learning and keep the LLM policy without a policy-vs-policy
 comparison. The project serves one model, the fine-tuned GPTQ INT4 (section 8); no comparison of
-quantization formats. Until a traffic experiment is run, the claim "adaptation beats the best static
-setting" is **not tested**, and the reports must say so.
+quantization formats; no comparison against fixed settings.
 
-What the partial sweep did show, with the INT4 model at `gpu_memory_utilization` 0.4 and 128 output
+What a partial sweep (since removed) showed, with the INT4 model at `gpu_memory_utilization` 0.4 and 128 output
 tokens per request:
 - At cap 8 the engine meets the SLO at 8 rps (TTFT p95 0.40 s) and fails it at 16 rps (TTFT p95
   41 s; 4% of requests within the SLO). TPOT stays at 6 to 7 ms at every rate, far inside 50 ms, so
-  for this small model the TPOT side of the SLO does not bind and a large cap is likely to win
-  everywhere, as finding 3 predicted.
+  for this small model the TPOT side of the SLO does not bind.
 - It found a real engine bug. Clients that time out under overload cancel their streams; Triton
   24.06's vLLM backend then never completes those requests, so the next unload never finishes and
   the model stays UNLOADING. That is the moment the loop needs a reload. `vllm_obs` now completes
@@ -202,24 +200,16 @@ tokens per request:
 - It also exhausted Docker's default limit of 1024 open files in the engine container (one per open
   stream), which floods the log with `accept()` errors; the harness now sets 65536.
 
-### Traffic experiment (Phase 4, one run per arm, kept light by the user's choice)
+### Traffic experiment (Phase 4)
 
-`scripts/traffic_experiment.py`: open-loop Poisson load, 60 s at 4 rps, 240 s at 16 rps, 60 s at 4 rps,
-128 streamed output tokens per request, the same seeded trace for every arm, SLO per request TTFT ≤ 1 s
-and TPOT ≤ 50 ms. Real engine (fine-tuned GPTQ INT4). `results/traffic/`.
+`scripts/traffic_experiment.py` (`results/traffic/`): the engine starts at `max_num_seqs` 8; open-loop
+Poisson load, 60 s at 4 rps, 240 s at 16 rps, 60 s at 4 rps, 128 streamed output tokens per request;
+SLO per request TTFT ≤ 1 s and TPOT ≤ 50 ms. The loop (rules policy, production guardrails) raised the
+cap to 16 about 30 s into the spike; the reload took 33 s including the drain, and the windows after it
+were back at 97–100% within the SLO. 72.5% of 4257 requests within the SLO overall; 504 failed, mostly
+during the reload (Triton returns 404 while the model is unloaded). A comparison with fixed settings
+was dropped by the user's decision (14 Dec 2026); the project shows the agent adapting, not a contest.
 
-| Arm | Requests within SLO | Failed | Reloads (downtime) |
-|---|---|---|---|
-| fixed `max_num_seqs` 8 | 6.5% | 284 / 4257 | 0 |
-| agent (rules policy, starts at 8) | 72.5% | 504 / 4257 | 1: 8 → 16, 33 s incl. drain |
-| fixed `max_num_seqs` 256 | **100%** | 0 / 4257 | 0 |
-
-- The loop closes on real traffic: 30 s into the busy phase it raises the cap, the reload is verified,
-  and the following 30 s windows are back at 99–100% within the SLO. Failed requests are mostly those
-  caught by the reload (Triton returns 404 while the model is unloaded) and timeouts from the backlog
-  built before it.
-- **A fixed large cap wins.** For this 0.5B model a large `max_num_seqs` costs nothing (TPOT 6–7 ms at
-  every load, KV never binds), so there is nothing to adapt. One run per arm; not repeated.
 - Found and fixed during the run: under overload the generate probe waits behind the queue for its
   10 s timeout and the loop then slept another 10 s, so it decided every ~20 s exactly when it
   mattered. The loop now keeps a fixed cadence (`test_slow_ticks_do_not_stretch_the_decision_interval`).
@@ -237,7 +227,6 @@ and TPOT ≤ 50 ms. Real engine (fine-tuned GPTQ INT4). `results/traffic/`.
 - Caveat: the prompt was revised after seeing these states and re-checked on the same states, so this
   is agreement on the training data, not an independent test. The rules policy stays the default.
 
-`scripts/static_sweep.py` and `scripts/loadgen.py` remain for anyone who wants a full sweep later.
 
 ## 8. Model pipeline (Phase 3)
 

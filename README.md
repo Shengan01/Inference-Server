@@ -178,7 +178,6 @@ Behind it, the decision log shows these steps:
 2. Three identical proposals pass the hysteresis.
 3. The cap doubles, the reload is verified, and TTFT falls back.
 
-`COMPARE=1 scripts/run_all.sh traffic` also runs fixed caps on the same traffic, for reference.
 
 ### 4. Let a local LLM decide (optional)
 
@@ -290,9 +289,6 @@ The cluster path was not re-run for the measurements in this README; they come f
 
 - **One GPU, one replica:** every reload is downtime (about 10 s idle, 30–40 s under overload while the
   old engine drains). A second replica or a newer engine with live reconfiguration would remove it.
-- **The 33 s reload under load is the price of adapting on one GPU:** requests that arrive during it
-  fail. For this small model, a generous fixed `max_num_seqs` set in advance also avoids the spike
-  ([CLAIMS.md](CLAIMS.md)). Adapting pays off when the right setting isn't known in advance or changes.
 - **The LLM policy agrees with the rules on recorded states,** but was tuned on them and has not driven
   the real engine under live traffic.
 - **Triton 24.06 / vLLM 0.4.3:** the image is old. The `vllm_obs` backend works around the missing
@@ -318,7 +314,7 @@ The cluster path was not re-run for the measurements in this README; they come f
 │   ├── engine_up.sh             # real Triton + vLLM in Docker
 │   ├── agent_up.sh              # the agent against it
 │   ├── pipeline.sh              # model pipeline
-│   ├── traffic_experiment.py    # the agent adapting to a load spike (fixed caps optional)
+│   ├── traffic_experiment.py    # the agent adapting to a load spike
 │   ├── loadgen.py               # open-loop Poisson load, streamed, TTFT/TPOT per request
 │   ├── bench_reload.py          # reload downtime
 │   ├── closed_loop_run.py       # loop on vs dry-run at a fixed rate

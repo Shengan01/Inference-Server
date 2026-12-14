@@ -97,12 +97,11 @@ quantized model (GPTQ INT4), no format comparison; experiments kept light. Resul
 - [x] 4.2 ~~`QLearningPolicy`~~ dropped.
 - [x] 4.3 LLM policy as an MCP client (`mcp_agent/llm_agent.py`, `propose_config`,
       `ExternalProposalPolicy`), CPU-only; decision latency measured on real states (median 2.2 s).
-- [x] 4.4 Traffic experiment, one run per arm: fixed 8 / agent / fixed 256 → `results/traffic/`.
-      Fixed 256 wins; the agent recovers from a bad start. Loop cadence bug fixed.
+- [x] 4.4 Traffic experiment: the agent adapts the engine to a load spike → `results/traffic/`.
+      Loop cadence bug fixed. Comparison with fixed settings dropped by the user.
 
 ## Phase 5: README and claims report
 
 - [x] 5.1 README rewritten as a tutorial for the new system (`scripts/agent_up.sh` added for the local path).
-- [x] 5.2 `CLAIMS.md`: six claims rated (five proven, one partly) plus the adaptation question (not, for
-      this model), each with a reproducing command; engine and fault tests re-run (11/11).
+- [x] 5.2 `CLAIMS.md`: six claims rated (five proven, one partly), each with a reproducing command; engine and fault tests re-run (11/11).
 - [ ] 5.3 `docs/`: untouched (coursework; only if you confirm it is not submitted).

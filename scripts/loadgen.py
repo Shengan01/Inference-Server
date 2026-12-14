@@ -191,3 +191,23 @@ async def ensure_config(cfg, reason: str):
             raise RuntimeError(f"could not set {cfg}: {res.to_dict()['message']}")
     assert await ex.bootstrap()
     return client, store, ex
+
+
+async def wait_idle(timeout_s: float = 600.0, metrics_url: str = "http://localhost:18003/metrics") -> float:
+    """Wait until the engine has nothing running or waiting, so an earlier backlog never leaks into a run."""
+    import sys
+
+    sys.path.insert(0, os.path.join(ROOT, "mcp_agent"))
+    from autonomic.monitor import parse_engine_metrics
+
+    t0 = time.monotonic()
+    async with httpx.AsyncClient(timeout=3) as http:
+        while time.monotonic() - t0 < timeout_s:
+            try:
+                snap = parse_engine_metrics((await http.get(metrics_url)).text, 0)
+                if not (snap.running or 0) and not (snap.waiting or 0):
+                    return round(time.monotonic() - t0, 1)
+            except httpx.HTTPError:
+                pass
+            await asyncio.sleep(2)
+    raise RuntimeError("engine did not drain")

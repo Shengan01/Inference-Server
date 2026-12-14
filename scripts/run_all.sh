@@ -3,7 +3,6 @@
 #
 #   scripts/run_all.sh                  # every stage, ~17 min (uses the fine-tuned model if already built)
 #   QUICK=1 scripts/run_all.sh          # shorter measurements, ~12 min
-#   COMPARE=1 scripts/run_all.sh traffic   # also run fixed caps 8 and 256 on the same traffic (+13 min)
 #   scripts/run_all.sh unit gpu         # only the stages named
 #   RETRAIN=1 scripts/run_all.sh model  # rebuild the model: QLoRA -> merge -> GPTQ INT4 -> eval (long)
 #
@@ -79,9 +78,8 @@ do_model() {
 }
 
 do_traffic() {
-  local args=(--arms agent)
-  [ "${COMPARE:-0}" = 1 ] && args=(--arms static-8 static-256 agent)
-  [ "$QUICK" = 1 ] && args+=(--quiet-s 30 --busy-s 210)
+  local args=()
+  [ "$QUICK" = 1 ] && args=(--quiet-s 30 --busy-s 210)
   TRAFFIC_OUT="$RUN/traffic" "$PY" scripts/traffic_experiment.py "${args[@]}"
 }
 
@@ -89,8 +87,8 @@ do_llm() {
   if ! command -v ollama >/dev/null || ! curl -sf localhost:11434/api/tags >/dev/null; then
     echo "Ollama is not running: skipped (install Ollama and run: ollama pull qwen2.5:3b)"; return 0
   fi
-  local src="$RUN/traffic/agent_rep0.decisions.jsonl"
-  [ -f "$src" ] || src=results/traffic/agent_rep0.decisions.jsonl
+  local src="$RUN/traffic/agent.decisions.jsonl"
+  [ -f "$src" ] || src=results/traffic/agent.decisions.jsonl
   "$PY" scripts/llm_decision_latency.py "$src" "$RUN/llm_decision_latency.json"
 }
 
@@ -112,7 +110,7 @@ r = load(f"{run}/reload_downtime.json")
 if r:
     d = r["downtime_s"]
     print(f"reload   {r['successes']}/{r['attempts']} verified, downtime median {d['median']} s, p95 {d['p95']} s")
-a = load(f"{run}/traffic/agent_rep0.json")
+a = load(f"{run}/traffic/agent.json")
 if a:
     busy_from = a["schedule"][0][0]
     busy_to = busy_from + a["schedule"][1][0]
@@ -125,11 +123,9 @@ if a:
                   for c in a["changes"] if c["t_s"] is not None and w["from_s"] <= c["t_s"] < w["from_s"] + 30]
         bar = "#" * round(20 * w["slo_attainment"])
         print(f"         {w['from_s']:4.0f}s {rate:4.0f} rps  {w['slo_attainment']:6.1%} {bar:20s} {'; '.join(events)}")
-s = load(f"{run}/traffic/summary.json")
-if s:
-    for arm, v in s["arms"].items():
-        print(f"traffic  {arm:10s} within SLO {v['slo_attainment']['median']:.1%}, failed {v['failed']['median']:.0f}, "
-              f"reloads {v['reloads']['median']:.0f}, downtime {v['downtime_s']['median']:.0f} s")
+if a:
+    print(f"         overall: {a['slo_attainment']:.1%} within SLO, {a['failed']}/{a['requests']} failed, "
+          f"{len(a['changes'])} reload(s)")
 l = load(f"{run}/llm_decision_latency.json")
 if l:
     from collections import Counter
