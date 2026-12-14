@@ -44,7 +44,7 @@ scripts/engine_up.sh up
 .venv-agent/bin/python scripts/closed_loop_run.py --mode on      --start-seqs 8 --rate R --duration 360
 ```
 
-- [x] 2.0 Reload downtime cut: `vllm_obs` polls for shutdown every 0.1 s (stock: 5 s); median 13.95 s → 9.89 s.
+- [x] 2.0 Reload downtime cut: `vllm_obs` polls for shutdown every 0.1 s (stock: 5 s); median 13.95 s → 9.94 s (20/20, `results/reload_downtime.json`).
 - [x] 2.1 Monitor (`autonomic/monitor.py`): reads vLLM `:8003` and Triton directly; p95 TTFT and TPOT
       from histogram bucket deltas over a 30 s window; reset on engine restart; missing data is None.
 - [x] 2.2 `Policy` interface (`autonomic/policy.py`); `RulesPolicy`.

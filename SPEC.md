@@ -45,7 +45,7 @@ the session scratchpad, not in the repo.
    of 7.3 s was wrong: that probe loaded the new engine while the old one was still shutting down, which
    is exactly the race the executor now avoids. **Phase 2:** the near-constant shutdown was the stock
    backend's 5 s poll of its shutdown flag; `vllm_obs` polls every 0.1 s, and the measured downtime is now
-   **median 9.89 s (10 of 10 verified reloads), unload stage 3.07 s instead of 6.62 s.**
+   **median 9.94 s, p95 10.40 s (20 of 20 verified reloads, idle engine), unload stage 3.07 s instead of 6.62 s.**
 5. **Docs rule we currently break:** Triton requires that files in a model directory are not
    modified while that model is loading or unloading. The agent writes them at any time.
 6. **Local training env is broken.** `.venv` was built for Python 3.10, which is no longer on

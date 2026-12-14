@@ -2,45 +2,45 @@
   "what": "Downtime of one verified reload (unload request -> first successful generate), real engine",
   "engine": "tritonserver 24.06-vllm-python-py3, vLLM 0.4.3, Qwen2-0.5B-Instruct GPTQ INT4, enforce_eager",
   "gpu": "NVIDIA GeForce RTX 4080 SUPER",
-  "date": "2026-12-14 11:00:20",
+  "date": "2026-12-14 12:36:04",
   "configs": "alternating max_num_seqs 64 / 32, gpu_memory_utilization 0.4",
   "successes": 20,
   "attempts": 20,
   "downtime_s": {
     "n": 20,
-    "median": 13.948,
-    "p95": 14.453,
-    "min": 13.892,
-    "max": 14.47
+    "median": 9.937,
+    "p95": 10.398,
+    "min": 9.886,
+    "max": 10.426
   },
   "stage_marks_s": {
     "unloaded": {
       "n": 20,
-      "median": 6.622,
-      "p95": 7.131,
-      "min": 6.616,
-      "max": 7.225
+      "median": 3.073,
+      "p95": 3.081,
+      "min": 3.069,
+      "max": 3.147
     },
     "gpu_released": {
       "n": 20,
-      "median": 7.135,
-      "p95": 7.634,
-      "min": 7.128,
-      "max": 7.641
+      "median": 3.08,
+      "p95": 3.584,
+      "min": 3.073,
+      "max": 3.585
     },
     "load_returned": {
       "n": 20,
-      "median": 13.896,
-      "p95": 14.417,
-      "min": 13.847,
-      "max": 14.424
+      "median": 9.889,
+      "p95": 10.357,
+      "min": 9.84,
+      "max": 10.389
     },
     "verified": {
       "n": 20,
-      "median": 13.944,
-      "p95": 14.462,
-      "min": 13.895,
-      "max": 14.473
+      "median": 9.938,
+      "p95": 10.401,
+      "min": 9.884,
+      "max": 10.433
     }
   },
   "runs": [
@@ -48,280 +48,280 @@
       "i": 0,
       "success": true,
       "stage": "done",
-      "downtime_s": 13.95,
+      "downtime_s": 9.919,
       "timings_s": {
-        "unload_returned": 0.108,
-        "unloaded": 7.225,
-        "gpu_released": 7.228,
-        "load_returned": 13.971,
-        "ready": 13.975,
-        "verified": 14.017
+        "unload_returned": 0.096,
+        "unloaded": 3.147,
+        "gpu_released": 3.151,
+        "load_returned": 9.951,
+        "ready": 9.955,
+        "verified": 9.998
       }
     },
     {
       "i": 1,
       "success": true,
       "stage": "done",
-      "downtime_s": 13.892,
+      "downtime_s": 9.937,
       "timings_s": {
-        "unload_returned": 0.019,
-        "unloaded": 6.618,
-        "gpu_released": 7.129,
-        "load_returned": 13.847,
-        "ready": 13.851,
-        "verified": 13.895
+        "unload_returned": 0.024,
+        "unloaded": 3.078,
+        "gpu_released": 3.082,
+        "load_returned": 9.9,
+        "ready": 9.904,
+        "verified": 9.945
       }
     },
     {
       "i": 2,
       "success": true,
       "stage": "done",
-      "downtime_s": 13.978,
+      "downtime_s": 9.945,
       "timings_s": {
-        "unload_returned": 0.016,
-        "unloaded": 7.131,
-        "gpu_released": 7.135,
-        "load_returned": 13.936,
-        "ready": 13.94,
-        "verified": 13.981
+        "unload_returned": 0.023,
+        "unloaded": 3.076,
+        "gpu_released": 3.08,
+        "load_returned": 9.903,
+        "ready": 9.907,
+        "verified": 9.948
       }
     },
     {
       "i": 3,
       "success": true,
       "stage": "done",
-      "downtime_s": 13.918,
+      "downtime_s": 9.886,
       "timings_s": {
-        "unload_returned": 0.015,
-        "unloaded": 6.622,
-        "gpu_released": 7.132,
-        "load_returned": 13.872,
-        "ready": 13.877,
-        "verified": 13.92
+        "unload_returned": 0.023,
+        "unloaded": 3.071,
+        "gpu_released": 3.075,
+        "load_returned": 9.844,
+        "ready": 9.848,
+        "verified": 9.889
       }
     },
     {
       "i": 4,
       "success": true,
       "stage": "done",
-      "downtime_s": 13.943,
+      "downtime_s": 9.927,
       "timings_s": {
-        "unload_returned": 0.016,
-        "unloaded": 6.626,
-        "gpu_released": 7.137,
-        "load_returned": 13.9,
-        "ready": 13.904,
-        "verified": 13.946
+        "unload_returned": 0.02,
+        "unloaded": 3.073,
+        "gpu_released": 3.077,
+        "load_returned": 9.881,
+        "ready": 9.885,
+        "verified": 9.93
       }
     },
     {
       "i": 5,
       "success": true,
       "stage": "done",
-      "downtime_s": 13.951,
+      "downtime_s": 10.426,
       "timings_s": {
-        "unload_returned": 0.02,
-        "unloaded": 6.621,
-        "gpu_released": 7.132,
-        "load_returned": 13.873,
-        "ready": 13.877,
-        "verified": 13.927
+        "unload_returned": 0.019,
+        "unloaded": 3.072,
+        "gpu_released": 3.584,
+        "load_returned": 10.389,
+        "ready": 10.393,
+        "verified": 10.433
       }
     },
     {
       "i": 6,
       "success": true,
       "stage": "done",
-      "downtime_s": 14.47,
+      "downtime_s": 9.941,
       "timings_s": {
-        "unload_returned": 0.016,
-        "unloaded": 6.616,
-        "gpu_released": 7.634,
-        "load_returned": 14.424,
-        "ready": 14.432,
-        "verified": 14.473
+        "unload_returned": 0.024,
+        "unloaded": 3.076,
+        "gpu_released": 3.08,
+        "load_returned": 9.877,
+        "ready": 9.881,
+        "verified": 9.921
       }
     },
     {
       "i": 7,
       "success": true,
       "stage": "done",
-      "downtime_s": 13.961,
+      "downtime_s": 9.922,
       "timings_s": {
-        "unload_returned": 0.016,
-        "unloaded": 6.618,
-        "gpu_released": 7.128,
-        "load_returned": 13.913,
-        "ready": 13.918,
-        "verified": 13.958
+        "unload_returned": 0.027,
+        "unloaded": 3.081,
+        "gpu_released": 3.084,
+        "load_returned": 9.88,
+        "ready": 9.884,
+        "verified": 9.927
       }
     },
     {
       "i": 8,
       "success": true,
       "stage": "done",
-      "downtime_s": 13.927,
+      "downtime_s": 9.939,
       "timings_s": {
-        "unload_returned": 0.02,
-        "unloaded": 6.619,
-        "gpu_released": 7.13,
-        "load_returned": 13.886,
-        "ready": 13.89,
-        "verified": 13.93
+        "unload_returned": 0.028,
+        "unloaded": 3.079,
+        "gpu_released": 3.083,
+        "load_returned": 9.871,
+        "ready": 9.875,
+        "verified": 9.915
       }
     },
     {
       "i": 9,
       "success": true,
       "stage": "done",
-      "downtime_s": 13.895,
+      "downtime_s": 9.897,
       "timings_s": {
-        "unload_returned": 0.016,
-        "unloaded": 6.621,
-        "gpu_released": 7.13,
-        "load_returned": 13.854,
-        "ready": 13.858,
-        "verified": 13.898
+        "unload_returned": 0.023,
+        "unloaded": 3.073,
+        "gpu_released": 3.081,
+        "load_returned": 9.853,
+        "ready": 9.857,
+        "verified": 9.899
       }
     },
     {
       "i": 10,
       "success": true,
       "stage": "done",
-      "downtime_s": 13.92,
+      "downtime_s": 9.947,
       "timings_s": {
-        "unload_returned": 0.019,
-        "unloaded": 7.124,
-        "gpu_released": 7.128,
-        "load_returned": 13.883,
-        "ready": 13.887,
-        "verified": 13.929
+        "unload_returned": 0.02,
+        "unloaded": 3.073,
+        "gpu_released": 3.077,
+        "load_returned": 9.905,
+        "ready": 9.91,
+        "verified": 9.95
       }
     },
     {
       "i": 11,
       "success": true,
       "stage": "done",
-      "downtime_s": 13.896,
+      "downtime_s": 10.398,
       "timings_s": {
-        "unload_returned": 0.016,
-        "unloaded": 6.621,
-        "gpu_released": 7.132,
-        "load_returned": 13.855,
-        "ready": 13.859,
-        "verified": 13.899
+        "unload_returned": 0.02,
+        "unloaded": 3.07,
+        "gpu_released": 3.582,
+        "load_returned": 10.357,
+        "ready": 10.362,
+        "verified": 10.401
       }
     },
     {
       "i": 12,
       "success": true,
       "stage": "done",
-      "downtime_s": 14.453,
+      "downtime_s": 9.9,
       "timings_s": {
         "unload_returned": 0.019,
-        "unloaded": 6.619,
-        "gpu_released": 7.641,
-        "load_returned": 14.417,
-        "ready": 14.421,
-        "verified": 14.462
+        "unloaded": 3.07,
+        "gpu_released": 3.074,
+        "load_returned": 9.853,
+        "ready": 9.86,
+        "verified": 9.903
       }
     },
     {
       "i": 13,
       "success": true,
       "stage": "done",
-      "downtime_s": 13.953,
+      "downtime_s": 9.936,
       "timings_s": {
-        "unload_returned": 0.016,
-        "unloaded": 6.626,
-        "gpu_released": 7.137,
-        "load_returned": 13.912,
-        "ready": 13.916,
-        "verified": 13.956
+        "unload_returned": 0.019,
+        "unloaded": 3.072,
+        "gpu_released": 3.076,
+        "load_returned": 9.888,
+        "ready": 9.892,
+        "verified": 9.937
       }
     },
     {
       "i": 14,
       "success": true,
       "stage": "done",
-      "downtime_s": 13.957,
+      "downtime_s": 9.965,
       "timings_s": {
-        "unload_returned": 0.019,
-        "unloaded": 6.621,
-        "gpu_released": 7.136,
-        "load_returned": 13.893,
-        "ready": 13.897,
-        "verified": 13.937
+        "unload_returned": 0.02,
+        "unloaded": 3.072,
+        "gpu_released": 3.076,
+        "load_returned": 9.922,
+        "ready": 9.928,
+        "verified": 9.969
       }
     },
     {
       "i": 15,
       "success": true,
       "stage": "done",
-      "downtime_s": 13.938,
+      "downtime_s": 9.906,
       "timings_s": {
-        "unload_returned": 0.016,
-        "unloaded": 6.623,
-        "gpu_released": 7.134,
-        "load_returned": 13.888,
-        "ready": 13.892,
-        "verified": 13.941
+        "unload_returned": 0.023,
+        "unloaded": 3.073,
+        "gpu_released": 3.077,
+        "load_returned": 9.867,
+        "ready": 9.872,
+        "verified": 9.913
       }
     },
     {
       "i": 16,
       "success": true,
       "stage": "done",
-      "downtime_s": 13.999,
+      "downtime_s": 9.908,
       "timings_s": {
         "unload_returned": 0.023,
-        "unloaded": 6.625,
-        "gpu_released": 7.139,
-        "load_returned": 13.963,
-        "ready": 13.968,
-        "verified": 14.009
+        "unloaded": 3.076,
+        "gpu_released": 3.08,
+        "load_returned": 9.84,
+        "ready": 9.844,
+        "verified": 9.884
       }
     },
     {
       "i": 17,
       "success": true,
       "stage": "done",
-      "downtime_s": 13.995,
+      "downtime_s": 10.373,
       "timings_s": {
-        "unload_returned": 0.016,
-        "unloaded": 6.623,
-        "gpu_released": 7.134,
-        "load_returned": 13.954,
-        "ready": 13.958,
-        "verified": 13.998
+        "unload_returned": 0.022,
+        "unloaded": 3.069,
+        "gpu_released": 3.585,
+        "load_returned": 10.33,
+        "ready": 10.334,
+        "verified": 10.375
       }
     },
     {
       "i": 18,
       "success": true,
       "stage": "done",
-      "downtime_s": 13.947,
+      "downtime_s": 9.979,
       "timings_s": {
-        "unload_returned": 0.019,
-        "unloaded": 6.62,
-        "gpu_released": 7.135,
-        "load_returned": 13.908,
-        "ready": 13.912,
-        "verified": 13.954
+        "unload_returned": 0.02,
+        "unloaded": 3.071,
+        "gpu_released": 3.075,
+        "load_returned": 9.907,
+        "ready": 9.913,
+        "verified": 9.954
       }
     },
     {
       "i": 19,
       "success": true,
       "stage": "done",
-      "downtime_s": 13.934,
+      "downtime_s": 9.937,
       "timings_s": {
-        "unload_returned": 0.016,
-        "unloaded": 6.625,
-        "gpu_released": 7.136,
-        "load_returned": 13.892,
-        "ready": 13.896,
-        "verified": 13.937
+        "unload_returned": 0.019,
+        "unloaded": 3.069,
+        "gpu_released": 3.073,
+        "load_returned": 9.889,
+        "ready": 9.894,
+        "verified": 9.94
       }
     }
   ]
