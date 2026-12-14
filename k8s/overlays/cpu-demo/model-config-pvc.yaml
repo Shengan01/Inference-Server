@@ -12,4 +12,4 @@ spec:
   accessModes: ["ReadWriteOnce"]
   resources:
     requests:
-      storage: 10Mi
+      storage: 500Mi  # the namespace LimitRange minimum (k8s/base/resource-quota.yaml)
