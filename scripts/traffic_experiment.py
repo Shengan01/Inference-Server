@@ -36,7 +36,7 @@ from autonomic.guardrails import Guardrails, GuardrailSettings  # noqa: E402
 from autonomic.monitor import Monitor  # noqa: E402
 from autonomic.policy import SLO, RulesPolicy  # noqa: E402
 
-OUT = os.path.join(L.ROOT, "results", "traffic")
+OUT = os.environ.get("TRAFFIC_OUT", os.path.join(L.ROOT, "results", "traffic"))
 ARMS = {"static-8": (8, False), "static-256": (256, False), "agent": (8, True)}
 
 

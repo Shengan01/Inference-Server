@@ -82,6 +82,33 @@ flowchart LR
 You need an NVIDIA GPU with the NVIDIA container runtime, Docker, [uv](https://docs.astral.sh/uv/) and
 `openssl`. The Kubernetes deployment is [further down](#kubernetes).
 
+### Everything in one command
+
+```bash
+scripts/run_all.sh            # setup, engine, tests, model, reload, traffic, llm, summary (~35 min)
+QUICK=1 scripts/run_all.sh    # shorter measurements (~20 min)
+scripts/run_all.sh unit gpu   # only some stages
+RETRAIN=1 scripts/run_all.sh model   # rebuild the fine-tuned model first (long)
+```
+
+The script runs the stages below in order and stops at the first failure:
+
+| Stage | What it does |
+|---|---|
+| `setup` | creates the agent environment and downloads the base weights, if missing |
+| `engine` | starts real Triton + vLLM in Docker |
+| `unit` | unit and integration tests (no GPU) |
+| `gpu` | engine and fault-injection tests on the real engine |
+| `model` | serves and evaluates the fine-tuned INT4 model, building it first if needed |
+| `reload` | measures reload downtime |
+| `traffic` | runs the load spike: fixed caps vs the agent |
+| `llm` | replays the recorded states through the LLM policy (skipped without Ollama) |
+| `summary` | prints the key numbers |
+
+Logs and measurements go to `logs/run_all/<time>/`; the committed `results/` stay as they are.
+
+The steps below do the same by hand, one piece at a time.
+
 ### 1. Start the engine
 
 ```bash
@@ -277,6 +304,7 @@ The cluster path was not re-run for the measurements in this README; they come f
 ├── k8s/                         # Kustomize base, overlays (gpu, cpu-demo, local-*), vllm_obs backend, GitOps
 ├── training/                    # QLoRA, merge, GPTQ quantise, package, pipeline.yaml, lock files
 ├── scripts/
+│   ├── run_all.sh               # everything in one command (stages, logs per run)
 │   ├── engine_up.sh             # real Triton + vLLM in Docker
 │   ├── agent_up.sh              # the agent against it
 │   ├── pipeline.sh              # model pipeline

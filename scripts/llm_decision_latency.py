@@ -1,7 +1,7 @@
 """Decision latency of the LLM policy on the CPU, on real inputs: every state the rules agent saw in the traffic
 experiment is replayed through the local model (no engine changes are made).
 
-    .venv-agent/bin/python scripts/llm_decision_latency.py results/traffic/agent_rep0.decisions.jsonl
+    .venv-agent/bin/python scripts/llm_decision_latency.py results/traffic/agent_rep0.decisions.jsonl [out.json]
 
 Writes results/llm_decision_latency.json: per state, the LLM's action and latency next to the rules policy's
 proposal, plus whether Ollama kept the model on the CPU (`ollama ps`).
@@ -22,7 +22,8 @@ from autonomic.guardrails import GuardrailSettings  # noqa: E402
 from llm_agent import OllamaDecider, describe, system_prompt  # noqa: E402
 
 
-async def main(path, model=os.environ.get("OLLAMA_MODEL", "qwen2.5:3b")):
+async def main(path, out_path=os.path.join(ROOT, "results", "llm_decision_latency.json"),
+               model=os.environ.get("OLLAMA_MODEL", "qwen2.5:3b")):
     g = GuardrailSettings(mode="on")
     status_base = {"guardrails": {"seqs_bounds": g.seqs_bounds, "util_bounds": g.util_bounds, "cooldown_s": g.cooldown_s,
                                   "max_reloads_per_hour": g.max_reloads_per_hour},
@@ -49,10 +50,10 @@ async def main(path, model=os.environ.get("OLLAMA_MODEL", "qwen2.5:3b")):
            "source": path, "decisions": len(rows), "ollama_ps": ps.strip(),
            "latency_s": {"median": statistics.median(lat), "p95": lat[int(0.95 * (len(lat) - 1))], "max": lat[-1]},
            "rows": rows}
-    with open(os.path.join(ROOT, "results", "llm_decision_latency.json"), "w") as f:
+    with open(out_path, "w") as f:
         json.dump(out, f, indent=1)
     print(json.dumps({k: out[k] for k in ("model", "decisions", "latency_s", "ollama_ps")}, indent=1))
 
 
 if __name__ == "__main__":
-    asyncio.run(main(sys.argv[1]))
+    asyncio.run(main(*sys.argv[1:3]))
