@@ -25,4 +25,4 @@ patches:
 images:
   - name: mcp-agent
     newName: ghcr.io/shengan01/mcp-agent
-    newTag: 7568e968ef52447cbe43501ee0512edb09bf6a65
+    newTag: 9b30442687380bbc2fb644d95b98c284d0b09f62
