@@ -1,0 +1,153 @@
+{
+ "requests": 4257,
+ "ok": 3753,
+ "failed": 504,
+ "failures": {
+  "HTTP 404": 504
+ },
+ "slo_attainment": 0.7245,
+ "ttft_s": {
+  "p50": 0.1856,
+  "p95": 16.2836
+ },
+ "tpot_s": {
+  "p50": 0.0073,
+  "p95": 0.0078
+ },
+ "latency_s": {
+  "p50": 1.122,
+  "p95": 17.091
+ },
+ "windows": [
+  {
+   "from_s": 0.0,
+   "sent": 130,
+   "slo_attainment": 1.0,
+   "failed": 0,
+   "ttft_p95_s": 0.0124,
+   "tpot_p95_s": 0.0061
+  },
+  {
+   "from_s": 30.0,
+   "sent": 123,
+   "slo_attainment": 1.0,
+   "failed": 0,
+   "ttft_p95_s": 0.0117,
+   "tpot_p95_s": 0.0058
+  },
+  {
+   "from_s": 60.0,
+   "sent": 475,
+   "slo_attainment": 0.046,
+   "failed": 0,
+   "ttft_p95_s": 17.2056,
+   "tpot_p95_s": 0.0066
+  },
+  {
+   "from_s": 90.0,
+   "sent": 488,
+   "slo_attainment": 0.0,
+   "failed": 348,
+   "ttft_p95_s": 21.7458,
+   "tpot_p95_s": 0.0065
+  },
+  {
+   "from_s": 120.0,
+   "sent": 462,
+   "slo_attainment": 0.621,
+   "failed": 156,
+   "ttft_p95_s": 5.7573,
+   "tpot_p95_s": 0.0077
+  },
+  {
+   "from_s": 150.0,
+   "sent": 479,
+   "slo_attainment": 0.992,
+   "failed": 0,
+   "ttft_p95_s": 0.8333,
+   "tpot_p95_s": 0.0077
+  },
+  {
+   "from_s": 180.0,
+   "sent": 430,
+   "slo_attainment": 1.0,
+   "failed": 0,
+   "ttft_p95_s": 0.4849,
+   "tpot_p95_s": 0.0078
+  },
+  {
+   "from_s": 210.0,
+   "sent": 468,
+   "slo_attainment": 1.0,
+   "failed": 0,
+   "ttft_p95_s": 0.4342,
+   "tpot_p95_s": 0.0079
+  },
+  {
+   "from_s": 240.0,
+   "sent": 478,
+   "slo_attainment": 1.0,
+   "failed": 0,
+   "ttft_p95_s": 0.7048,
+   "tpot_p95_s": 0.0078
+  },
+  {
+   "from_s": 270.0,
+   "sent": 504,
+   "slo_attainment": 0.895,
+   "failed": 0,
+   "ttft_p95_s": 1.0807,
+   "tpot_p95_s": 0.0079
+  },
+  {
+   "from_s": 300.0,
+   "sent": 108,
+   "slo_attainment": 1.0,
+   "failed": 0,
+   "ttft_p95_s": 0.2174,
+   "tpot_p95_s": 0.0068
+  },
+  {
+   "from_s": 330.0,
+   "sent": 112,
+   "slo_attainment": 1.0,
+   "failed": 0,
+   "ttft_p95_s": 0.0121,
+   "tpot_p95_s": 0.0062
+  }
+ ],
+ "arm": "agent",
+ "rep": 0,
+ "schedule": [
+  [
+   60,
+   4
+  ],
+  [
+   240,
+   16
+  ],
+  [
+   60,
+   4
+  ]
+ ],
+ "end_config": {
+  "max_num_seqs": 16,
+  "gpu_memory_utilization": 0.4
+ },
+ "changes": [
+  {
+   "t_s": 90.0,
+   "action": "apply",
+   "config": {
+    "max_num_seqs": 16,
+    "gpu_memory_utilization": 0.4
+   },
+   "reason": "TTFT 10.000 s over SLO, 179 waiting at the cap (8/8): raise the cap",
+   "success": true,
+   "downtime_s": 33.064
+  }
+ ],
+ "date": "2026-12-14 15:30:33"
+}

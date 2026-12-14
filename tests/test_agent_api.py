@@ -134,7 +134,7 @@ def test_mcp_protocol_lists_truthful_tools_and_changes_config(agent):
     tools, cfg, changed, bad = asyncio.run(_mcp(base, CONTROL))
     names = {t.name for t in tools}
     assert names == {"get_health_status", "get_engine_config", "reconfigure_server", "set_engine_config",
-                     "get_autonomic_status"}
+                     "get_autonomic_status", "propose_config"}
     text = " ".join(t.description for t in tools)
     for stale in ("max_queue_delay", "preferred_batch_size", "2-5 seconds"):
         assert stale not in text
@@ -174,3 +174,19 @@ def test_kill_switch_endpoint(agent):
     assert r.status_code == 200 and r.json() == {"mode": "off", "previous": "dry-run"}
     assert httpx.get(base + "/autonomic", headers=auth(READ)).json()["mode"] == "off"
     httpx.post(base + "/autonomic/mode", json={"mode": "dry-run"}, headers=auth(CONTROL))
+
+
+async def _propose(base):
+    async with httpx.AsyncClient(headers=auth(CONTROL), timeout=60) as http:
+        async with streamable_http_client(f"{base}/mcp", http_client=http) as (read, write, _):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                return await session.call_tool("propose_config", {"max_num_seqs": 64, "reason": "test"})
+
+
+def test_propose_config_is_ignored_unless_the_policy_is_llm(agent):
+    base, model_json = agent
+    before = json.loads(model_json.read_text())["max_num_seqs"]
+    out = json.loads(asyncio.run(_propose(base)).content[0].text)
+    assert out["accepted"] is False and "rules" in out["message"]
+    assert json.loads(model_json.read_text())["max_num_seqs"] == before

@@ -1,0 +1,196 @@
+{
+ "what": "Does the agent earn its keep? A traffic ramp on the real engine: fixed caps vs the autonomic loop.",
+ "args": {
+  "reps": 1,
+  "arms": [
+   "static-8",
+   "static-256",
+   "agent"
+  ],
+  "quiet_rps": 4,
+  "busy_rps": 16,
+  "quiet_s": 60,
+  "busy_s": 240,
+  "util": 0.4,
+  "timeout": 120,
+  "seed": 11
+ },
+ "schedule": [
+  [
+   60,
+   4
+  ],
+  [
+   240,
+   16
+  ],
+  [
+   60,
+   4
+  ]
+ ],
+ "request_slo": {
+  "ttft_s": 1.0,
+  "tpot_s": 0.05
+ },
+ "gpu": "NVIDIA GeForce RTX 4080 SUPER",
+ "engine": "Triton 24.06 vllm_obs, vLLM 0.4.3, fine-tuned Qwen2-0.5B GPTQ INT4",
+ "arms": {
+  "static-8": {
+   "slo_attainment": {
+    "median": 0.0646,
+    "iqr": [
+     0.0646,
+     0.0646
+    ],
+    "all": [
+     0.0646
+    ]
+   },
+   "failed": {
+    "median": 284,
+    "iqr": [
+     284,
+     284
+    ],
+    "all": [
+     284
+    ]
+   },
+   "ttft_p95_s": {
+    "median": 119.8357,
+    "iqr": [
+     119.8357,
+     119.8357
+    ],
+    "all": [
+     119.8357
+    ]
+   },
+   "reloads": {
+    "median": 0,
+    "iqr": [
+     0,
+     0
+    ],
+    "all": [
+     0
+    ]
+   },
+   "downtime_s": {
+    "median": 0,
+    "iqr": [
+     0,
+     0
+    ],
+    "all": [
+     0
+    ]
+   }
+  },
+  "static-256": {
+   "slo_attainment": {
+    "median": 1.0,
+    "iqr": [
+     1.0,
+     1.0
+    ],
+    "all": [
+     1.0
+    ]
+   },
+   "failed": {
+    "median": 0,
+    "iqr": [
+     0,
+     0
+    ],
+    "all": [
+     0
+    ]
+   },
+   "ttft_p95_s": {
+    "median": 0.0136,
+    "iqr": [
+     0.0136,
+     0.0136
+    ],
+    "all": [
+     0.0136
+    ]
+   },
+   "reloads": {
+    "median": 0,
+    "iqr": [
+     0,
+     0
+    ],
+    "all": [
+     0
+    ]
+   },
+   "downtime_s": {
+    "median": 0,
+    "iqr": [
+     0,
+     0
+    ],
+    "all": [
+     0
+    ]
+   }
+  },
+  "agent": {
+   "slo_attainment": {
+    "median": 0.7245,
+    "iqr": [
+     0.7245,
+     0.7245
+    ],
+    "all": [
+     0.7245
+    ]
+   },
+   "failed": {
+    "median": 504,
+    "iqr": [
+     504,
+     504
+    ],
+    "all": [
+     504
+    ]
+   },
+   "ttft_p95_s": {
+    "median": 16.2836,
+    "iqr": [
+     16.2836,
+     16.2836
+    ],
+    "all": [
+     16.2836
+    ]
+   },
+   "reloads": {
+    "median": 1,
+    "iqr": [
+     1,
+     1
+    ],
+    "all": [
+     1
+    ]
+   },
+   "downtime_s": {
+    "median": 33.064,
+    "iqr": [
+     33.064,
+     33.064
+    ],
+    "all": [
+     33.064
+    ]
+   }
+  }
+ }
+}

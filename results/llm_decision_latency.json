@@ -1,0 +1,432 @@
+{
+ "model": "qwen2.5:3b",
+ "options": "temperature 0, num_gpu 0, num_ctx 2048, JSON schema output",
+ "source": "results/traffic/agent_rep0.decisions.jsonl",
+ "decisions": 31,
+ "ollama_ps": "NAME          ID              SIZE      PROCESSOR    CONTEXT    UNTIL               \nqwen2.5:3b    357c53fb659c    2.0 GB    100% CPU     2048       29 minutes from now",
+ "latency_s": {
+  "median": 2.2,
+  "p95": 2.43,
+  "max": 2.57
+ },
+ "rows": [
+  {
+   "tick": 2,
+   "ttft_p95_s": 0.01835714285714286,
+   "waiting": 0.0,
+   "current": {
+    "max_num_seqs": 8,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": null,
+   "llm_action": "util_down",
+   "llm_reason": "GPU memory utilization is already below the optimal range for current load",
+   "latency_s": 2.22
+  },
+  {
+   "tick": 3,
+   "ttft_p95_s": 0.017999999999999995,
+   "waiting": 0.0,
+   "current": {
+    "max_num_seqs": 8,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": null,
+   "llm_action": "util_down",
+   "llm_reason": "GPU memory utilization is already below the optimal range for current load",
+   "latency_s": 1.65
+  },
+  {
+   "tick": 4,
+   "ttft_p95_s": 0.016785714285714286,
+   "waiting": 0.0,
+   "current": {
+    "max_num_seqs": 8,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": null,
+   "llm_action": "util_down",
+   "llm_reason": "Current GPU memory utilization is already below the optimal range for maintaining low TTFT and TPOT p95 values.",
+   "latency_s": 2.5
+  },
+  {
+   "tick": 5,
+   "ttft_p95_s": 0.01533333333333333,
+   "waiting": 0.0,
+   "current": {
+    "max_num_seqs": 8,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": null,
+   "llm_action": "hold",
+   "llm_reason": "The current configuration is within the Service Level Objective (SLO) and there are no immediate issues to address.",
+   "latency_s": 2.4
+  },
+  {
+   "tick": 6,
+   "ttft_p95_s": 0.01533333333333333,
+   "waiting": 0.0,
+   "current": {
+    "max_num_seqs": 8,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": null,
+   "llm_action": "hold",
+   "llm_reason": "The current configuration is within the Service Level Objective (SLO) and there are no immediate issues to address.",
+   "latency_s": 2.25
+  },
+  {
+   "tick": 7,
+   "ttft_p95_s": 0.014071428571428565,
+   "waiting": 0.0,
+   "current": {
+    "max_num_seqs": 8,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": null,
+   "llm_action": "hold",
+   "llm_reason": "The current configuration is within the Service Level Objective (SLO) and there are no immediate issues to address.",
+   "latency_s": 2.42
+  },
+  {
+   "tick": 8,
+   "ttft_p95_s": 4.503472222222221,
+   "waiting": 52.0,
+   "current": {
+    "max_num_seqs": 8,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": {
+    "max_num_seqs": 16,
+    "gpu_memory_utilization": 0.4
+   },
+   "llm_action": "seqs_up",
+   "llm_reason": "Increase max_num_seqs to process more requests in parallel and reduce TTFT",
+   "latency_s": 2.19
+  },
+  {
+   "tick": 9,
+   "ttft_p95_s": 7.113461538461538,
+   "waiting": 122.0,
+   "current": {
+    "max_num_seqs": 8,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": {
+    "max_num_seqs": 16,
+    "gpu_memory_utilization": 0.4
+   },
+   "llm_action": "util_down",
+   "llm_reason": "Decrease GPU memory utilization to free up cache space and reduce latency",
+   "latency_s": 2.13
+  },
+  {
+   "tick": 10,
+   "ttft_p95_s": 10.0,
+   "waiting": 179.0,
+   "current": {
+    "max_num_seqs": 8,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": {
+    "max_num_seqs": 16,
+    "gpu_memory_utilization": 0.4
+   },
+   "llm_action": "seqs_up",
+   "llm_reason": "Increase max_num_seqs to process more requests in parallel and reduce TTFT by spreading load.",
+   "latency_s": 2.42
+  },
+  {
+   "tick": 12,
+   "ttft_p95_s": 0.7535714285714283,
+   "waiting": 6.0,
+   "current": {
+    "max_num_seqs": 16,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": null,
+   "llm_action": "util_down",
+   "llm_reason": "Decreasing GPU memory utilization slightly could help reduce queue and improve token processing time",
+   "latency_s": 2.3
+  },
+  {
+   "tick": 13,
+   "ttft_p95_s": 0.6671875000000002,
+   "waiting": 0.0,
+   "current": {
+    "max_num_seqs": 16,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": null,
+   "llm_action": "util_down",
+   "llm_reason": "Decreasing GPU memory utilization to reduce pressure on the KV cache and improve response times",
+   "latency_s": 2.18
+  },
+  {
+   "tick": 14,
+   "ttft_p95_s": 0.46290983606557373,
+   "waiting": 6.0,
+   "current": {
+    "max_num_seqs": 16,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": null,
+   "llm_action": "util_down",
+   "llm_reason": "Decreasing GPU memory utilization to reduce pressure on the KV cache and improve response times",
+   "latency_s": 2.17
+  },
+  {
+   "tick": 15,
+   "ttft_p95_s": 0.3244318181818183,
+   "waiting": 6.0,
+   "current": {
+    "max_num_seqs": 16,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": null,
+   "llm_action": "util_down",
+   "llm_reason": "Decreasing GPU memory utilization to reduce pressure on the KV cache and improve response times",
+   "latency_s": 2.2
+  },
+  {
+   "tick": 16,
+   "ttft_p95_s": 0.9406818181818182,
+   "waiting": 8.0,
+   "current": {
+    "max_num_seqs": 16,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": null,
+   "llm_action": "util_down",
+   "llm_reason": "Decreasing GPU memory utilization to reduce pressure on the KV cache and improve response times",
+   "latency_s": 2.18
+  },
+  {
+   "tick": 17,
+   "ttft_p95_s": 0.943409090909091,
+   "waiting": 0.0,
+   "current": {
+    "max_num_seqs": 16,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": null,
+   "llm_action": "util_down",
+   "llm_reason": "Decreasing GPU memory utilization to reduce pressure on the KV cache and improve response times",
+   "latency_s": 2.16
+  },
+  {
+   "tick": 18,
+   "ttft_p95_s": 0.47309322033898293,
+   "waiting": 0.0,
+   "current": {
+    "max_num_seqs": 16,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": null,
+   "llm_action": "util_down",
+   "llm_reason": "Decreasing GPU memory utilization to reduce pressure on the KV cache and improve response times",
+   "latency_s": 2.17
+  },
+  {
+   "tick": 19,
+   "ttft_p95_s": 0.43465909090909094,
+   "waiting": 0.0,
+   "current": {
+    "max_num_seqs": 16,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": null,
+   "llm_action": "util_down",
+   "llm_reason": "Decreasing GPU memory utilization to reduce pressure on the KV cache and improve response times",
+   "latency_s": 2.16
+  },
+  {
+   "tick": 20,
+   "ttft_p95_s": 0.4545918367346937,
+   "waiting": 10.0,
+   "current": {
+    "max_num_seqs": 16,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": null,
+   "llm_action": "util_down",
+   "llm_reason": "Decreasing GPU memory utilization to reduce pressure on the KV cache and improve response times",
+   "latency_s": 2.2
+  },
+  {
+   "tick": 21,
+   "ttft_p95_s": 0.4931985294117646,
+   "waiting": 0.0,
+   "current": {
+    "max_num_seqs": 16,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": null,
+   "llm_action": "util_down",
+   "llm_reason": "Decreasing GPU memory utilization slightly to reduce pressure on the KV cache and improve response times",
+   "latency_s": 2.22
+  },
+  {
+   "tick": 22,
+   "ttft_p95_s": 0.4704710144927535,
+   "waiting": 3.0,
+   "current": {
+    "max_num_seqs": 16,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": null,
+   "llm_action": "util_down",
+   "llm_reason": "Decreasing GPU memory utilization to reduce pressure on the KV cache and improve response times",
+   "latency_s": 2.17
+  },
+  {
+   "tick": 23,
+   "ttft_p95_s": 0.4174479166666666,
+   "waiting": 0.0,
+   "current": {
+    "max_num_seqs": 16,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": null,
+   "llm_action": "util_down",
+   "llm_reason": "Decreasing GPU memory utilization to reduce pressure on the KV cache and improve response times",
+   "latency_s": 2.18
+  },
+  {
+   "tick": 24,
+   "ttft_p95_s": 0.44999999999999973,
+   "waiting": 2.0,
+   "current": {
+    "max_num_seqs": 16,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": null,
+   "llm_action": "util_down",
+   "llm_reason": "Decreasing GPU memory utilization slightly to reduce pressure on the KV cache and improve response times",
+   "latency_s": 2.22
+  },
+  {
+   "tick": 25,
+   "ttft_p95_s": 0.957267441860465,
+   "waiting": 15.0,
+   "current": {
+    "max_num_seqs": 16,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": null,
+   "llm_action": "util_down",
+   "llm_reason": "Decreasing GPU memory utilization slightly may help reduce queue length and improve throughput without significantly impacting latency.",
+   "latency_s": 2.33
+  },
+  {
+   "tick": 26,
+   "ttft_p95_s": 2.020283018867925,
+   "waiting": 8.0,
+   "current": {
+    "max_num_seqs": 16,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": {
+    "max_num_seqs": 32,
+    "gpu_memory_utilization": 0.4
+   },
+   "llm_action": "util_down",
+   "llm_reason": "Current GPU memory utilization is already below the optimal range for current load",
+   "latency_s": 2.12
+  },
+  {
+   "tick": 27,
+   "ttft_p95_s": 1.9306818181818186,
+   "waiting": 4.0,
+   "current": {
+    "max_num_seqs": 16,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": {
+    "max_num_seqs": 32,
+    "gpu_memory_utilization": 0.4
+   },
+   "llm_action": "util_down",
+   "llm_reason": "Current GPU memory utilization is already below the optimal range for maintaining low TTFT while keeping TPOT within bounds.",
+   "latency_s": 2.57
+  },
+  {
+   "tick": 28,
+   "ttft_p95_s": 0.7380208333333333,
+   "waiting": 0.0,
+   "current": {
+    "max_num_seqs": 16,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": null,
+   "llm_action": "hold",
+   "llm_reason": "The current configuration is within the Service Level Objective (SLO) and there are no immediate issues to address.",
+   "latency_s": 2.43
+  },
+  {
+   "tick": 29,
+   "ttft_p95_s": 0.8125,
+   "waiting": 0.0,
+   "current": {
+    "max_num_seqs": 16,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": null,
+   "llm_action": "hold",
+   "llm_reason": "The current configuration is within the Service Level Objective (SLO) and there are no immediate issues to address.",
+   "latency_s": 2.41
+  },
+  {
+   "tick": 30,
+   "ttft_p95_s": 0.012699999999999989,
+   "waiting": 0.0,
+   "current": {
+    "max_num_seqs": 16,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": null,
+   "llm_action": "hold",
+   "llm_reason": "Current configuration is within Service Level Objective and there are no immediate issues detected.",
+   "latency_s": 2.06
+  },
+  {
+   "tick": 31,
+   "ttft_p95_s": 0.013000000000000001,
+   "waiting": 0.0,
+   "current": {
+    "max_num_seqs": 16,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": null,
+   "llm_action": "util_down",
+   "llm_reason": "Decreasing GPU memory utilization slightly to free up more memory for caching and potentially reduce latency",
+   "latency_s": 2.03
+  },
+  {
+   "tick": 32,
+   "ttft_p95_s": 0.014285714285714287,
+   "waiting": 0.0,
+   "current": {
+    "max_num_seqs": 16,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": null,
+   "llm_action": "util_down",
+   "llm_reason": "Decreasing GPU memory utilization to reduce pressure on the KV cache",
+   "latency_s": 1.94
+  },
+  {
+   "tick": 33,
+   "ttft_p95_s": 0.015555555555555555,
+   "waiting": 0.0,
+   "current": {
+    "max_num_seqs": 16,
+    "gpu_memory_utilization": 0.4
+   },
+   "rules_proposal": null,
+   "llm_action": "hold",
+   "llm_reason": "The current configuration is within the Service Level Objective (SLO) and there are no immediate issues to address.",
+   "latency_s": 2.38
+  }
+ ]
+}

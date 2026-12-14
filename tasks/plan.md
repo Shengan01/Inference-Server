@@ -87,14 +87,18 @@ scripts/pipeline.sh all                       # train, merge, quantize, package,
 
 Not done: copying new weights to the cluster's model volume (deployment was tested on the Docker harness only).
 
-## Phase 4: Q-learning, LLM policy, comparison
+## Phase 4: LLM policy and traffic experiment (done, awaiting approval)
 
-- [ ] 4.1 Static sweep (open-loop Poisson load generator, seeded traces). Look for a constraint
-      without a single static winner (SPEC §7). Report the finding before continuing.
-- [ ] 4.2 `QLearningPolicy`: its `suggest_action` drives proposals; table persisted; training protocol documented.
-- [ ] 4.3 `LLMPolicy` as an MCP client (CPU model unless decided otherwise); decision latency measured.
-- [ ] 4.4 Comparison: best static vs rules vs Q-learning vs LLM, at least 5 repetitions, median
-      and IQR, downtime counted → `results/comparison/`.
+Scope changed by the user on 14 Dec 2026: Q-learning dropped; no policy-vs-policy comparison; one
+quantized model (GPTQ INT4), no format comparison; experiments kept light. Results in SPEC §7.
+
+- [x] 4.1 Open-loop load generator (`scripts/loadgen.py`, streamed, client TTFT/TPOT). Partial static
+      sweep found the cancelled-stream unload bug (fixed in `vllm_obs`, engine test).
+- [x] 4.2 ~~`QLearningPolicy`~~ dropped.
+- [x] 4.3 LLM policy as an MCP client (`mcp_agent/llm_agent.py`, `propose_config`,
+      `ExternalProposalPolicy`), CPU-only; decision latency measured on real states (median 2.2 s).
+- [x] 4.4 Traffic experiment, one run per arm: fixed 8 / agent / fixed 256 → `results/traffic/`.
+      Fixed 256 wins; the agent recovers from a bad start. Loop cadence bug fixed.
 
 ## Phase 5: README and claims report
 

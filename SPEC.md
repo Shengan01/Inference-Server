@@ -64,7 +64,7 @@ the session scratchpad, not in the repo.
 ```
             ┌──────────────── autonomic-agent (one process, one writer) ────────────────┐
  vLLM :8003 │ Monitor ──► Analyze ──► Policy.decide() ──► Guardrails ──► Executor ──► Verify │
- Triton ───►│  signals     SLO,       rules | qlearn |     bounds,         lock,       real  │
+ Triton ───►│  signals     SLO,       rules |              bounds,         lock,       real  │
  Triton     │  + health    health     llm (via MCP)        cooldown,       write,      gen   │
  /v2/health │                                              budget,         reload      req   │
             │                                              dry-run, kill   rollback ◄──fail  │
@@ -73,20 +73,28 @@ the session scratchpad, not in the repo.
 ```
 
 - **One process, one writer.** The loop, the REST API and the MCP server share one `Executor`
-  behind an async lock. Every policy's proposal, including the LLM's (Phase 4: a `propose_config`
-  MCP tool), goes through the same guardrails. Guardrails are never part of a policy.
+  behind an async lock. Every policy's proposal, including the LLM's (the `propose_config` MCP
+  tool), goes through the same guardrails. Guardrails are never part of a policy.
 - **Operator overrides (decided in Phase 2).** The existing REST and MCP change tools
   (`/reconfigure*`, `reconfigure_server`, `set_engine_config`) are manual operator actions: the
   executor's hard bounds, memory check, verification and rollback apply, the loop's hysteresis and
   cooldown do not, and they still count against the loop's cooldown and hourly budget. The kill
   switch stops the loop, not the operator. The mode is changeable only through REST with the control
   token, never through MCP.
-- **Policy interface:** `decide(obs: Observation) -> Proposal | None`, where `Proposal` is
-  `{max_num_seqs, gpu_memory_utilization, reason}`. Rules, Q-learning and the LLM implement it.
-  Policies cannot reload anything themselves.
-- **The LLM policy acts through MCP.** It is an MCP client of the agent's own MCP server. It reads
-  metrics through MCP tools and submits its decision with a `propose_config` tool. Guardrails
-  and verification still apply.
+- **Policy interface:** `decide(signals, current) -> Proposal`, where a `Proposal` holds a config
+  (or none: hold) and a reason. `AUTONOMIC_POLICY` selects `rules` (default) or `llm`. Policies
+  cannot reload anything themselves. (Q-learning was planned and then dropped on 14 Dec 2026, by
+  the user's decision, to keep the project focused; see section 7.)
+- **The LLM policy acts through MCP (as built in Phase 4).** `mcp_agent/llm_agent.py` is an MCP
+  client of the agent's own MCP server, using the control token. Every 10 s it reads
+  `get_autonomic_status`, asks a local model for one of five actions (hold, cap ×2 or ÷2,
+  memory ±0.1) as schema-constrained JSON with a reason, and submits it with `propose_config`. In
+  the loop, `ExternalProposalPolicy` is a mailbox: the latest proposal younger than 25 s passes the
+  same guardrails and executor as any other policy's proposal; a stale one means hold, and a failed
+  model call proposes hold. The model is `qwen2.5:3b` in Ollama with `num_gpu=0`, so it uses no GPU
+  memory and does not depend on the engine it controls. The client only calls the read tool and
+  `propose_config`; it holds the control token, so that restriction lives in its code, not in the
+  server (a separate "propose" scope would be the stronger fix). Not deployed on the cluster.
 - **Signals straight from the engine (changed in Phase 2).** The loop reads vLLM's metrics on `:8003`
   and Triton's health, model state and GPU memory itself, and computes the p95 values over a rolling
   window from histogram bucket deltas (Prometheus' `histogram_quantile` semantics). So self-healing does
@@ -170,33 +178,63 @@ Self-healing cases, each with a fault-injection test:
 | Triton process dead | `/v2/health/live` fails | rely on the kubelet restart; the loop goes to "wait", does not act, then verifies after restart (tested by pausing the container) |
 | SLO breach | §5 | the policy proposes, the guardrails decide |
 
-## 7. Proof plan and the honest risk
+## 7. Proof plan and what was decided instead
 
-Finding 3 suggests that, for this model, **one large static `max_num_seqs` may simply be best**.
-Below the cap the cap does nothing. Above it, a larger cap trades queueing (TTFT) against batch
-size (TPOT). With open-loop load, a static value sits at one point on that trade-off, and
-changing it at runtime costs about 7 s of total downtime per reload.
+The plan was a static sweep of `max_num_seqs` × arrival rate, then a comparison of the best static
+setting against rules, Q-learning and the LLM on a workload where no single fixed setting wins.
 
-Phase 4 therefore starts with a **static sweep** before building any adaptive comparison:
-`max_num_seqs` ∈ {8, 16, 32, 64, 128, 256, 512} × arrival rates, open-loop Poisson load,
-with TTFT and TPOT measured by the client and by the engine. Candidate constraints where no static
-setting might win, tested in this order:
+**Decided on 14 Dec 2026 (user):** drop Q-learning and keep the LLM policy without a policy-vs-policy
+comparison. The project serves one model, the fine-tuned GPTQ INT4 (section 8); no comparison of
+quantization formats. Until a traffic experiment is run, the claim "adaptation beats the best static
+setting" is **not tested**, and the reports must say so.
 
-1. **Two-sided SLO under a time-varying arrival rate** (TTFT and TPOT bounds). Likely: one
-   static setting satisfies both, which means no benefit.
-2. **GPU co-tenancy:** a scheduled second GPU job (the fine-tuning or eval job from Phase 3) needs
-   VRAM part of the time, with long-context prompts (raise `max_model_len`) so that KV memory
-   actually binds. The static choices are "always reserve" or "never reserve"; the adaptive one
-   shrinks only while the co-tenant runs.
-3. A larger Qwen model where KV binds without long prompts (a scope change, so I'll ask first).
+What the partial sweep did show, with the INT4 model at `gpu_memory_utilization` 0.4 and 128 output
+tokens per request:
+- At cap 8 the engine meets the SLO at 8 rps (TTFT p95 0.40 s) and fails it at 16 rps (TTFT p95
+  41 s; 4% of requests within the SLO). TPOT stays at 6 to 7 ms at every rate, far inside 50 ms, so
+  for this small model the TPOT side of the SLO does not bind and a large cap is likely to win
+  everywhere, as finding 3 predicted.
+- It found a real engine bug. Clients that time out under overload cancel their streams; Triton
+  24.06's vLLM backend then never completes those requests, so the next unload never finishes and
+  the model stays UNLOADING. That is the moment the loop needs a reload. `vllm_obs` now completes
+  cancelled requests (`tests/engine/test_engine.py::test_reload_after_cancelled_streaming_requests`
+  failed before the fix and passes after it).
+- It also exhausted Docker's default limit of 1024 open files in the engine container (one per open
+  stream), which floods the log with `accept()` errors; the harness now sets 65536.
 
-If none produces a crossover, the report says so and still compares the policies on the
-self-healing cases, where adaptation is clearly needed. The workload is never tuned to show a
-benefit.
+### Traffic experiment (Phase 4, one run per arm, kept light by the user's choice)
 
-Comparison rules: same seeded arrival trace per run, at least 5 repetitions, median and IQR,
-reload downtime counted as failed or late requests against the policy that caused it, and the
-LLM's decision latency counted too.
+`scripts/traffic_experiment.py`: open-loop Poisson load, 60 s at 4 rps, 240 s at 16 rps, 60 s at 4 rps,
+128 streamed output tokens per request, the same seeded trace for every arm, SLO per request TTFT ≤ 1 s
+and TPOT ≤ 50 ms. Real engine (fine-tuned GPTQ INT4). `results/traffic/`.
+
+| Arm | Requests within SLO | Failed | Reloads (downtime) |
+|---|---|---|---|
+| fixed `max_num_seqs` 8 | 6.5% | 284 / 4257 | 0 |
+| agent (rules policy, starts at 8) | 72.5% | 504 / 4257 | 1: 8 → 16, 33 s incl. drain |
+| fixed `max_num_seqs` 256 | **100%** | 0 / 4257 | 0 |
+
+- The loop closes on real traffic: 30 s into the busy phase it raises the cap, the reload is verified,
+  and the following 30 s windows are back at 99–100% within the SLO. Failed requests are mostly those
+  caught by the reload (Triton returns 404 while the model is unloaded) and timeouts from the backlog
+  built before it.
+- **A fixed large cap wins.** For this 0.5B model a large `max_num_seqs` costs nothing (TPOT 6–7 ms at
+  every load, KV never binds), so there is nothing to adapt. One run per arm; not repeated.
+- Found and fixed during the run: under overload the generate probe waits behind the queue for its
+  10 s timeout and the loop then slept another 10 s, so it decided every ~20 s exactly when it
+  mattered. The loop now keeps a fixed cadence (`test_slow_ticks_do_not_stretch_the_decision_interval`).
+
+### LLM policy on real inputs
+
+`scripts/llm_decision_latency.py` replays the 31 states the agent saw through `qwen2.5:3b` on the CPU
+(`results/llm_decision_latency.json`): median 2.2 s, max 2.6 s per decision, `ollama ps` 100% CPU.
+Its choices were poor: "lower memory" in 22 of 31 states, mostly while healthy, and under overload it
+alternated between raising the cap and lowering memory. Because the guardrails need three identical
+proposals in a row, the flip-flopping would never have reached the engine; only five identical
+"lower memory" proposals would (one bounded step, 0.4 → 0.3). The guardrails, not the model, are
+what keeps this policy safe. Rules stay the default.
+
+`scripts/static_sweep.py` and `scripts/loadgen.py` remain for anyone who wants a full sweep later.
 
 ## 8. Model pipeline (Phase 3)
 

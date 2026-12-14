@@ -34,6 +34,7 @@ from auth import TokenAuth
 from autonomic.config import EngineConfig, ModelJsonStore
 from autonomic.controller import Controller, DecisionLog
 from autonomic.executor import ApplyResult, Executor, ExecutorSettings
+from autonomic.external import ExternalProposalPolicy
 from autonomic.guardrails import MODES, Guardrails, GuardrailSettings
 from autonomic.monitor import Monitor
 from autonomic.policy import SLO, RulesPolicy
@@ -65,10 +66,22 @@ store = ModelJsonStore(MODEL_JSON_PATH)
 executor = Executor(triton, store, ExecutorSettings.from_env())
 
 slo = SLO(float(os.getenv("SLO_TTFT_P95_S", "1.0")), float(os.getenv("SLO_TPOT_P95_S", "0.05")))
+
+
+def _make_policy():
+    """AUTONOMIC_POLICY: rules (default) | llm (proposals from the LLM agent over MCP)."""
+    name = os.getenv("AUTONOMIC_POLICY", "rules")
+    if name == "rules":
+        return RulesPolicy(slo)
+    if name == "llm":
+        return ExternalProposalPolicy(max_age_s=float(os.getenv("EXTERNAL_PROPOSAL_MAX_AGE_S", "25")), name="llm")
+    raise ValueError(f"AUTONOMIC_POLICY={name!r}: use rules or llm")
+
+
 controller = Controller(
     Monitor(triton, ENGINE_METRICS_URL, window_s=float(os.getenv("AUTONOMIC_WINDOW_S", "30")),
             probe_every_s=float(os.getenv("AUTONOMIC_PROBE_EVERY_S", "10"))),
-    executor, store, RulesPolicy(slo), Guardrails(GuardrailSettings.from_env()),
+    executor, store, _make_policy(), Guardrails(GuardrailSettings.from_env()),
     DecisionLog(os.getenv("DECISION_LOG_PATH") or None),
     interval_s=float(os.getenv("AUTONOMIC_INTERVAL_S", "10")),
 )
@@ -80,6 +93,7 @@ def _autonomic_status() -> dict:
         "mode": g.mode, "policy": controller.policy.name, "slo": asdict(slo), "interval_s": controller.interval_s,
         "guardrails": asdict(g), "reloads_last_hour": controller.guardrails.reloads_last_hour(controller.clock()),
         "last_decision": controller.last,
+        "last_external_proposal": getattr(controller.policy, "last_submission", None),
     }
 
 
@@ -191,6 +205,38 @@ async def tool_set_engine_config(max_num_seqs: int, gpu_memory_utilization: Opti
 )
 async def tool_get_autonomic_status() -> dict:
     return _autonomic_status()
+
+
+@mcp.tool(
+    name="propose_config",
+    description=(
+        "Propose an engine configuration to the autonomic loop (only when its policy is llm). Nothing is applied "
+        "by this call: on its next ticks the loop passes the proposal through its guardrails (bounds, one step "
+        "of x2 or /2 for max_num_seqs and 0.1 for gpu_memory_utilization, the same proposal on several ticks "
+        "in a row, cooldown after a reload, a reload budget per hour, mode) and only then reloads the engine, "
+        "verified with a generate request and rolled back on failure. A proposal expires after "
+        "EXTERNAL_PROPOSAL_MAX_AGE_S; then the loop holds. Omit both values to propose holding. "
+        "reason: why, in one sentence; it is logged with the decision."
+    ),
+)
+async def tool_propose_config(reason: str, max_num_seqs: Optional[int] = None,
+                              gpu_memory_utilization: Optional[float] = None) -> dict:
+    policy = controller.policy
+    if not isinstance(policy, ExternalProposalPolicy):
+        return {"accepted": False, "message": f"the loop's policy is {policy.name}, not llm: proposals are ignored"}
+    if max_num_seqs is None and gpu_memory_utilization is None:
+        policy.submit(None, reason[:300], source="mcp")
+        return {"accepted": True, "proposal": None, "message": "hold recorded"}
+    try:
+        current = EngineConfig.from_doc(store.read())
+        cfg = EngineConfig(int(max_num_seqs) if max_num_seqs is not None else current.max_num_seqs,
+                           float(gpu_memory_utilization) if gpu_memory_utilization is not None
+                           else current.gpu_memory_utilization)
+    except Exception as e:  # noqa: BLE001
+        return {"accepted": False, "message": f"cannot read the current config: {e}"}
+    policy.submit(cfg, reason[:300], source="mcp")
+    return {"accepted": True, "proposal": asdict(cfg),
+            "message": "queued for the loop's guardrails; see get_autonomic_status for the verdict"}
 
 
 @mcp.resource("config://current")
