@@ -240,3 +240,27 @@ async def test_model_stuck_unloading_is_healed_after_the_grace_period(env):
     clock.t += 61
     rec = await ctl.tick()
     assert rec["action"] == "heal" and rec["outcome"] == "success" and "UNLOADING" in rec["reason"], rec
+
+
+async def test_slow_ticks_do_not_stretch_the_decision_interval(env):
+    """Under overload the probe waits behind the queue, so a tick can take most of the interval. The loop must
+    still decide every interval_s, not every interval_s plus the tick's duration."""
+    import asyncio
+    import time
+
+    fake, store, ex, clock, log, make = env
+    ctl = make()
+    ctl.interval_s = 0.1
+    starts = []
+
+    async def slow_tick():
+        starts.append(time.monotonic())
+        await asyncio.sleep(0.07)
+        return {}
+
+    ctl.tick = slow_tick
+    task = asyncio.create_task(ctl.run())
+    await asyncio.sleep(0.75)
+    task.cancel()
+    gaps = [b - a for a, b in zip(starts, starts[1:])]
+    assert len(starts) >= 6 and max(gaps) < 0.14, gaps

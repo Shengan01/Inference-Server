@@ -109,14 +109,18 @@ class Controller:
     async def run(self) -> None:
         logger.info(f"autonomic loop started: policy={self.policy.name} mode={self.guardrails.settings.mode} "
                     f"interval={self.interval_s}s")
+        loop = asyncio.get_running_loop()
         while True:
+            started = loop.time()
             try:
                 await self.tick()
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001 - the loop must survive any single failure
                 logger.exception("autonomic tick failed")
-            await asyncio.sleep(self.interval_s)
+            # A fixed cadence: under overload the probe waits behind the queue and a tick can take ~10 s,
+            # which used to stretch the decision interval to ~20 s exactly when decisions matter.
+            await asyncio.sleep(max(0.0, self.interval_s - (loop.time() - started)))
 
     def note_external_reload(self) -> None:
         """A change made through the API also starts the cooldown and counts against the budget."""
