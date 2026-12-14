@@ -5,9 +5,9 @@
  "decisions": 31,
  "ollama_ps": "NAME          ID              SIZE      PROCESSOR    CONTEXT    UNTIL               \nqwen2.5:3b    357c53fb659c    2.0 GB    100% CPU     2048       29 minutes from now",
  "latency_s": {
-  "median": 2.2,
-  "p95": 2.43,
-  "max": 2.57
+  "median": 2.06,
+  "p95": 2.74,
+  "max": 3.29
  },
  "rows": [
   {
@@ -19,9 +19,9 @@
     "gpu_memory_utilization": 0.4
    },
    "rules_proposal": null,
-   "llm_action": "util_down",
-   "llm_reason": "GPU memory utilization is already below the optimal range for current load",
-   "latency_s": 2.22
+   "llm_action": "hold",
+   "llm_reason": "Current configuration is within Service Level Objective and does not require any changes to be made.",
+   "latency_s": 2.42
   },
   {
    "tick": 3,
@@ -32,9 +32,9 @@
     "gpu_memory_utilization": 0.4
    },
    "rules_proposal": null,
-   "llm_action": "util_down",
-   "llm_reason": "GPU memory utilization is already below the optimal range for current load",
-   "latency_s": 1.65
+   "llm_action": "hold",
+   "llm_reason": "Current configuration is within Service Level Objective and does not require any changes to be made.",
+   "latency_s": 1.85
   },
   {
    "tick": 4,
@@ -45,9 +45,9 @@
     "gpu_memory_utilization": 0.4
    },
    "rules_proposal": null,
-   "llm_action": "util_down",
-   "llm_reason": "Current GPU memory utilization is already below the optimal range for maintaining low TTFT and TPOT p95 values.",
-   "latency_s": 2.5
+   "llm_action": "hold",
+   "llm_reason": "Current configuration is within Service Level Objective and does not require adjustment.",
+   "latency_s": 1.97
   },
   {
    "tick": 5,
@@ -59,8 +59,8 @@
    },
    "rules_proposal": null,
    "llm_action": "hold",
-   "llm_reason": "The current configuration is within the Service Level Objective (SLO) and there are no immediate issues to address.",
-   "latency_s": 2.4
+   "llm_reason": "Current configuration is within Service Level Objective and does not require adjustment.",
+   "latency_s": 1.97
   },
   {
    "tick": 6,
@@ -72,8 +72,8 @@
    },
    "rules_proposal": null,
    "llm_action": "hold",
-   "llm_reason": "The current configuration is within the Service Level Objective (SLO) and there are no immediate issues to address.",
-   "latency_s": 2.25
+   "llm_reason": "Current configuration is within Service Level Objective and does not require any changes to be made.",
+   "latency_s": 2.03
   },
   {
    "tick": 7,
@@ -85,8 +85,8 @@
    },
    "rules_proposal": null,
    "llm_action": "hold",
-   "llm_reason": "The current configuration is within the Service Level Objective (SLO) and there are no immediate issues to address.",
-   "latency_s": 2.42
+   "llm_reason": "Current configuration is within Service Level Objective and does not require any changes to be made.",
+   "latency_s": 2.17
   },
   {
    "tick": 8,
@@ -101,8 +101,8 @@
     "gpu_memory_utilization": 0.4
    },
    "llm_action": "seqs_up",
-   "llm_reason": "Increase max_num_seqs to process more requests in parallel and reduce TTFT",
-   "latency_s": 2.19
+   "llm_reason": "To increase the number of requests processed simultaneously to reduce TTFT beyond the SLO.",
+   "latency_s": 2.36
   },
   {
    "tick": 9,
@@ -116,9 +116,9 @@
     "max_num_seqs": 16,
     "gpu_memory_utilization": 0.4
    },
-   "llm_action": "util_down",
-   "llm_reason": "Decrease GPU memory utilization to free up cache space and reduce latency",
-   "latency_s": 2.13
+   "llm_action": "seqs_up",
+   "llm_reason": "To increase the max_num_seqs and reduce the queue length by processing more requests simultaneously without exceeding the GPU memory utilization limit.",
+   "latency_s": 2.74
   },
   {
    "tick": 10,
@@ -133,8 +133,8 @@
     "gpu_memory_utilization": 0.4
    },
    "llm_action": "seqs_up",
-   "llm_reason": "Increase max_num_seqs to process more requests in parallel and reduce TTFT by spreading load.",
-   "latency_s": 2.42
+   "llm_reason": "To increase the number of requests processed simultaneously and reduce the queue length by lowering the request running limit below the current max_num_seqs to free up resources for those already in progress.",
+   "latency_s": 3.29
   },
   {
    "tick": 12,
@@ -145,9 +145,9 @@
     "gpu_memory_utilization": 0.4
    },
    "rules_proposal": null,
-   "llm_action": "util_down",
-   "llm_reason": "Decreasing GPU memory utilization slightly could help reduce queue and improve token processing time",
-   "latency_s": 2.3
+   "llm_action": "hold",
+   "llm_reason": "Current configuration is within Service Level Objective and does not require adjustment.",
+   "latency_s": 2.16
   },
   {
    "tick": 13,
@@ -158,9 +158,9 @@
     "gpu_memory_utilization": 0.4
    },
    "rules_proposal": null,
-   "llm_action": "util_down",
-   "llm_reason": "Decreasing GPU memory utilization to reduce pressure on the KV cache and improve response times",
-   "latency_s": 2.18
+   "llm_action": "hold",
+   "llm_reason": "Current configuration is within Service Level Objective and does not require adjustment.",
+   "latency_s": 2.0
   },
   {
    "tick": 14,
@@ -171,9 +171,9 @@
     "gpu_memory_utilization": 0.4
    },
    "rules_proposal": null,
-   "llm_action": "util_down",
-   "llm_reason": "Decreasing GPU memory utilization to reduce pressure on the KV cache and improve response times",
-   "latency_s": 2.17
+   "llm_action": "hold",
+   "llm_reason": "Current configuration is within Service Level Objective and no immediate action is needed.",
+   "latency_s": 2.05
   },
   {
    "tick": 15,
@@ -184,9 +184,9 @@
     "gpu_memory_utilization": 0.4
    },
    "rules_proposal": null,
-   "llm_action": "util_down",
-   "llm_reason": "Decreasing GPU memory utilization to reduce pressure on the KV cache and improve response times",
-   "latency_s": 2.2
+   "llm_action": "hold",
+   "llm_reason": "Current configuration is within Service Level Objective and does not require adjustment.",
+   "latency_s": 2.03
   },
   {
    "tick": 16,
@@ -197,9 +197,9 @@
     "gpu_memory_utilization": 0.4
    },
    "rules_proposal": null,
-   "llm_action": "util_down",
-   "llm_reason": "Decreasing GPU memory utilization to reduce pressure on the KV cache and improve response times",
-   "latency_s": 2.18
+   "llm_action": "hold",
+   "llm_reason": "Current configuration is within Service Level Objective and does not require adjustment.",
+   "latency_s": 2.0
   },
   {
    "tick": 17,
@@ -210,9 +210,9 @@
     "gpu_memory_utilization": 0.4
    },
    "rules_proposal": null,
-   "llm_action": "util_down",
-   "llm_reason": "Decreasing GPU memory utilization to reduce pressure on the KV cache and improve response times",
-   "latency_s": 2.16
+   "llm_action": "hold",
+   "llm_reason": "Current configuration is within Service Level Objective and does not require any changes to be made.",
+   "latency_s": 2.21
   },
   {
    "tick": 18,
@@ -223,9 +223,9 @@
     "gpu_memory_utilization": 0.4
    },
    "rules_proposal": null,
-   "llm_action": "util_down",
-   "llm_reason": "Decreasing GPU memory utilization to reduce pressure on the KV cache and improve response times",
-   "latency_s": 2.17
+   "llm_action": "hold",
+   "llm_reason": "Current configuration is within Service Level Objective and does not require adjustment.",
+   "latency_s": 1.99
   },
   {
    "tick": 19,
@@ -236,9 +236,9 @@
     "gpu_memory_utilization": 0.4
    },
    "rules_proposal": null,
-   "llm_action": "util_down",
-   "llm_reason": "Decreasing GPU memory utilization to reduce pressure on the KV cache and improve response times",
-   "latency_s": 2.16
+   "llm_action": "hold",
+   "llm_reason": "Current configuration is within Service Level Objective and no immediate action is needed.",
+   "latency_s": 2.06
   },
   {
    "tick": 20,
@@ -249,9 +249,9 @@
     "gpu_memory_utilization": 0.4
    },
    "rules_proposal": null,
-   "llm_action": "util_down",
-   "llm_reason": "Decreasing GPU memory utilization to reduce pressure on the KV cache and improve response times",
-   "latency_s": 2.2
+   "llm_action": "hold",
+   "llm_reason": "Current configuration is within Service Level Objective and no immediate action is needed.",
+   "latency_s": 2.05
   },
   {
    "tick": 21,
@@ -262,9 +262,9 @@
     "gpu_memory_utilization": 0.4
    },
    "rules_proposal": null,
-   "llm_action": "util_down",
-   "llm_reason": "Decreasing GPU memory utilization slightly to reduce pressure on the KV cache and improve response times",
-   "latency_s": 2.22
+   "llm_action": "hold",
+   "llm_reason": "Current configuration is within Service Level Objective and no immediate action is needed.",
+   "latency_s": 2.05
   },
   {
    "tick": 22,
@@ -275,9 +275,9 @@
     "gpu_memory_utilization": 0.4
    },
    "rules_proposal": null,
-   "llm_action": "util_down",
-   "llm_reason": "Decreasing GPU memory utilization to reduce pressure on the KV cache and improve response times",
-   "latency_s": 2.17
+   "llm_action": "hold",
+   "llm_reason": "Current configuration is within Service Level Objective and does not require adjustment.",
+   "latency_s": 2.01
   },
   {
    "tick": 23,
@@ -288,9 +288,9 @@
     "gpu_memory_utilization": 0.4
    },
    "rules_proposal": null,
-   "llm_action": "util_down",
-   "llm_reason": "Decreasing GPU memory utilization to reduce pressure on the KV cache and improve response times",
-   "latency_s": 2.18
+   "llm_action": "hold",
+   "llm_reason": "Current configuration is within Service Level Objective and there are no immediate issues that require adjustment.",
+   "latency_s": 2.19
   },
   {
    "tick": 24,
@@ -301,9 +301,9 @@
     "gpu_memory_utilization": 0.4
    },
    "rules_proposal": null,
-   "llm_action": "util_down",
-   "llm_reason": "Decreasing GPU memory utilization slightly to reduce pressure on the KV cache and improve response times",
-   "latency_s": 2.22
+   "llm_action": "hold",
+   "llm_reason": "Current configuration is within Service Level Objective and does not require any changes to be made.",
+   "latency_s": 2.21
   },
   {
    "tick": 25,
@@ -314,9 +314,9 @@
     "gpu_memory_utilization": 0.4
    },
    "rules_proposal": null,
-   "llm_action": "util_down",
-   "llm_reason": "Decreasing GPU memory utilization slightly may help reduce queue length and improve throughput without significantly impacting latency.",
-   "latency_s": 2.33
+   "llm_action": "hold",
+   "llm_reason": "Current configuration is within Service Level Objective and does not require adjustment.",
+   "latency_s": 2.01
   },
   {
    "tick": 26,
@@ -330,9 +330,9 @@
     "max_num_seqs": 32,
     "gpu_memory_utilization": 0.4
    },
-   "llm_action": "util_down",
-   "llm_reason": "Current GPU memory utilization is already below the optimal range for current load",
-   "latency_s": 2.12
+   "llm_action": "seqs_up",
+   "llm_reason": "To increase the number of requests processed simultaneously to reduce TTFT beyond the SLO.",
+   "latency_s": 2.38
   },
   {
    "tick": 27,
@@ -346,9 +346,9 @@
     "max_num_seqs": 32,
     "gpu_memory_utilization": 0.4
    },
-   "llm_action": "util_down",
-   "llm_reason": "Current GPU memory utilization is already below the optimal range for maintaining low TTFT while keeping TPOT within bounds.",
-   "latency_s": 2.57
+   "llm_action": "seqs_up",
+   "llm_reason": "The queue is full due to reaching the max_num_seqs limit, and there are no other immediate issues that need addressing.",
+   "latency_s": 2.74
   },
   {
    "tick": 28,
@@ -360,8 +360,8 @@
    },
    "rules_proposal": null,
    "llm_action": "hold",
-   "llm_reason": "The current configuration is within the Service Level Objective (SLO) and there are no immediate issues to address.",
-   "latency_s": 2.43
+   "llm_reason": "Current configuration is within Service Level Objective and does not require adjustment.",
+   "latency_s": 2.03
   },
   {
    "tick": 29,
@@ -373,8 +373,8 @@
    },
    "rules_proposal": null,
    "llm_action": "hold",
-   "llm_reason": "The current configuration is within the Service Level Objective (SLO) and there are no immediate issues to address.",
-   "latency_s": 2.41
+   "llm_reason": "Current configuration is within Service Level Objective and does not require any changes to be made.",
+   "latency_s": 2.18
   },
   {
    "tick": 30,
@@ -386,8 +386,8 @@
    },
    "rules_proposal": null,
    "llm_action": "hold",
-   "llm_reason": "Current configuration is within Service Level Objective and there are no immediate issues detected.",
-   "latency_s": 2.06
+   "llm_reason": "Current configuration is within Service Level Objective and does not require any changes to be made.",
+   "latency_s": 2.17
   },
   {
    "tick": 31,
@@ -398,9 +398,9 @@
     "gpu_memory_utilization": 0.4
    },
    "rules_proposal": null,
-   "llm_action": "util_down",
-   "llm_reason": "Decreasing GPU memory utilization slightly to free up more memory for caching and potentially reduce latency",
-   "latency_s": 2.03
+   "llm_action": "hold",
+   "llm_reason": "Current configuration is within Service Level Objective and does not require adjustment.",
+   "latency_s": 1.81
   },
   {
    "tick": 32,
@@ -411,9 +411,9 @@
     "gpu_memory_utilization": 0.4
    },
    "rules_proposal": null,
-   "llm_action": "util_down",
-   "llm_reason": "Decreasing GPU memory utilization to reduce pressure on the KV cache",
-   "latency_s": 1.94
+   "llm_action": "hold",
+   "llm_reason": "Current configuration is within Service Level Objective and does not require any changes to be made.",
+   "latency_s": 2.15
   },
   {
    "tick": 33,
@@ -425,8 +425,8 @@
    },
    "rules_proposal": null,
    "llm_action": "hold",
-   "llm_reason": "The current configuration is within the Service Level Objective (SLO) and there are no immediate issues to address.",
-   "latency_s": 2.38
+   "llm_reason": "Current configuration is within Service Level Objective and does not require any changes to be made.",
+   "latency_s": 2.15
   }
  ]
 }

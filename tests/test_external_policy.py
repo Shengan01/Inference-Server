@@ -58,3 +58,14 @@ def test_last_submission_is_reported():
     p.submit(EngineConfig(16, 0.4), "down", source="a")
     assert p.last_submission["config"] == {"max_num_seqs": 16, "gpu_memory_utilization": 0.4}
     assert isinstance(p.decide({}, CUR), Proposal)
+
+
+def test_a_proposal_made_for_another_config_is_not_applied():
+    """The LLM proposes 8 -> 16; before the loop acts, the engine is reloaded to 32 (an operator, a heal).
+    The stored target 16 would now be a step down: the proposal no longer applies, so hold."""
+    clk = Clock()
+    p = ExternalProposalPolicy(max_age_s=25, clock=clk)
+    p.submit(EngineConfig(16, 0.4), "queue at the cap", source="llm-agent", based_on=EngineConfig(8, 0.4))
+    assert p.decide({}, EngineConfig(8, 0.4)).config == EngineConfig(16, 0.4)
+    prop = p.decide({}, EngineConfig(32, 0.4))
+    assert prop.config is None and "made for" in prop.reason

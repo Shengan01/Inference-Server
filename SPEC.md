@@ -227,12 +227,15 @@ and TPOT ≤ 50 ms. Real engine (fine-tuned GPTQ INT4). `results/traffic/`.
 ### LLM policy on real inputs
 
 `scripts/llm_decision_latency.py` replays the 31 states the agent saw through `qwen2.5:3b` on the CPU
-(`results/llm_decision_latency.json`): median 2.2 s, max 2.6 s per decision, `ollama ps` 100% CPU.
-Its choices were poor: "lower memory" in 22 of 31 states, mostly while healthy, and under overload it
-alternated between raising the cap and lowering memory. Because the guardrails need three identical
-proposals in a row, the flip-flopping would never have reached the engine; only five identical
-"lower memory" proposals would (one bounded step, 0.4 → 0.3). The guardrails, not the model, are
-what keeps this policy safe. Rules stay the default.
+(`results/llm_decision_latency.json`; `ollama ps`: 100% CPU, so no GPU memory taken from the engine).
+
+- First prompt (knobs described, no "cannot" facts): "lower memory" in 22 of 31 states, mostly healthy
+  ones; under overload it alternated between raising the cap and lowering memory. The guardrails'
+  hysteresis (three identical proposals in a row) would have kept the flip-flopping from the engine.
+- Current prompt (adds what each knob cannot fix): holds in all 26 healthy states and raises the cap in
+  the same 5 overloaded states as the rules policy. Median 2.1 s, max 3.3 s per decision.
+- Caveat: the prompt was revised after seeing these states and re-checked on the same states, so this
+  is agreement on the training data, not an independent test. The rules policy stays the default.
 
 `scripts/static_sweep.py` and `scripts/loadgen.py` remain for anyone who wants a full sweep later.
 

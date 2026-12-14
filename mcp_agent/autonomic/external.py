@@ -25,9 +25,14 @@ class ExternalProposalPolicy:
         self._reason = ""
         self._source = ""
         self._at: Optional[float] = None
+        self._based_on: Optional[EngineConfig] = None
 
-    def submit(self, config: Optional[EngineConfig], reason: str, source: str = "external") -> None:
+    def submit(self, config: Optional[EngineConfig], reason: str, source: str = "external",
+               based_on: Optional[EngineConfig] = None) -> None:
+        """`based_on`: the config the proposal was computed from. If the engine has changed since (another
+        reload, a heal), the absolute target may now be a step the wrong way, so the proposal is dropped."""
         self._config, self._reason, self._source, self._at = config, reason, source, self.clock()
+        self._based_on = based_on
 
     @property
     def last_submission(self) -> Optional[dict]:
@@ -42,6 +47,9 @@ class ExternalProposalPolicy:
         age = self.clock() - self._at
         if age > self.max_age_s:
             return Proposal(None, f"{self.name}: last proposal is {age:.0f} s old (limit {self.max_age_s:.0f} s): hold")
+        if self._based_on is not None and self._based_on != current:
+            return Proposal(None, f"{self.name}: last proposal was made for {self._based_on}, the engine now runs "
+                                  f"{current}: hold until the agent decides again")
         if self._config is None or self._config == current:
             return Proposal(None, f"{self.name} ({self._source}, {age:.0f} s ago): hold: {self._reason}")
         return Proposal(self._config, f"{self.name} ({self._source}, {age:.0f} s ago): {self._reason}")

@@ -8,7 +8,8 @@ policy's proposal. The model runs on the CPU (Ollama with num_gpu=0), so it cann
 the engine it controls, and it does not depend on that engine to think. Each decision's latency is logged.
 
 The model chooses one action from a fixed list with a one-sentence reason (JSON constrained by a schema).
-The prompt explains what each knob does and what a reload costs; it contains no decision rules.
+The prompt explains what each knob can and cannot fix and what a reload costs. A first version without the
+"cannot" facts chose "lower memory" in 22 of 31 real states, mostly healthy ones (SPEC §7).
 """
 
 from __future__ import annotations
@@ -50,6 +51,14 @@ Knobs:
   (TPOT rises).
 - gpu_memory_utilization: share of GPU memory for the engine ({util_lo} to {util_hi}); most of it is KV
   cache. When the KV cache is full, requests wait even below max_num_seqs.
+
+What each knob can and cannot fix:
+- Requests waiting while "running" equals max_num_seqs and the KV cache is not nearly full: the cap
+  causes the queue.
+- Raising gpu_memory_utilization helps only when the KV cache is nearly full (above about 90%).
+- Lowering gpu_memory_utilization never makes anything faster; it only gives memory back to the GPU.
+- Lowering max_num_seqs only helps when TPOT is over the SLO.
+- When TTFT and TPOT are both within the SLO there is nothing to fix, and every change costs a reload.
 
 Cost of acting: every change reloads the engine. During a reload (about 10 to 40 seconds under load) every
 request fails. The loop only applies a change you propose on several ticks in a row, waits at least
@@ -151,8 +160,22 @@ async def run(agent_url: str, token: str, decider: Callable, interval_s: float =
                     await asyncio.sleep(max(0.0, interval_s - (time.monotonic() - t0)))
 
 
+async def run_forever(agent_url: str, token: str, decider: Callable, stop: Optional[asyncio.Event] = None,
+                      backoff_s: float = 5.0, **kwargs) -> None:
+    """Keep the agent running across lost connections (agent server restarts, network errors). While it is
+    disconnected it proposes nothing, so the loop's mailbox goes stale and the loop holds."""
+    while not (stop and stop.is_set()):
+        try:
+            await run(agent_url, token, decider, stop=stop, **kwargs)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001 - reconnect on any failure
+            print(f"llm agent: connection lost ({type(e).__name__}: {e}); retrying in {backoff_s} s", file=sys.stderr)
+            await asyncio.sleep(backoff_s)
+
+
 if __name__ == "__main__":
-    asyncio.run(run(os.getenv("AGENT_URL", "http://localhost:8080"), os.environ["AGENT_CONTROL_TOKEN"],
+    asyncio.run(run_forever(os.getenv("AGENT_URL", "http://localhost:8080"), os.environ["AGENT_CONTROL_TOKEN"],
                     OllamaDecider(os.getenv("OLLAMA_MODEL", "qwen2.5:3b"), os.getenv("OLLAMA_URL", "http://localhost:11434"),
                                   threads=int(os.getenv("OLLAMA_THREADS", "0"))),
                     interval_s=float(os.getenv("LLM_INTERVAL_S", "10")), log_path=os.getenv("LLM_LOG_PATH")))

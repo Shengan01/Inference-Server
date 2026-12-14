@@ -234,7 +234,7 @@ async def tool_propose_config(reason: str, max_num_seqs: Optional[int] = None,
                            else current.gpu_memory_utilization)
     except Exception as e:  # noqa: BLE001
         return {"accepted": False, "message": f"cannot read the current config: {e}"}
-    policy.submit(cfg, reason[:300], source="mcp")
+    policy.submit(cfg, reason[:300], source="mcp", based_on=current)
     return {"accepted": True, "proposal": asdict(cfg),
             "message": "queued for the loop's guardrails; see get_autonomic_status for the verdict"}
 

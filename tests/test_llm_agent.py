@@ -122,3 +122,19 @@ def test_actions_map_to_one_step():
     assert llm_agent.apply_action("seqs_down", cur) == EngineConfig(16, 0.4)
     assert llm_agent.apply_action("util_down", cur) == EngineConfig(32, 0.3)
     assert llm_agent.apply_action("hold", cur) == cur
+
+
+def test_agent_reconnects_after_the_connection_drops(monkeypatch):
+    """The agent server restarts: the MCP session fails. The LLM agent must keep trying, not exit."""
+    calls = []
+    stop = asyncio.Event()
+
+    async def flaky_session(*args, **kwargs):
+        calls.append(1)
+        if len(calls) >= 3:
+            stop.set()
+        raise ConnectionError("agent server restarted")
+
+    monkeypatch.setattr(llm_agent, "run", flaky_session)
+    asyncio.run(llm_agent.run_forever("http://agent", "tok", None, stop=stop, backoff_s=0.01))
+    assert len(calls) == 3

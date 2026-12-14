@@ -65,7 +65,6 @@ async def main():
     ap.add_argument("--duration", type=float, default=60)
     ap.add_argument("--max-tokens", type=int, default=128)
     ap.add_argument("--prompt-words", type=int, default=0)
-    ap.add_argument("--max-model-len", type=int, default=0, help="0 keeps the current value")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--tag", default="sweep")
     a = ap.parse_args()
