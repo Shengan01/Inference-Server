@@ -33,6 +33,9 @@ class FakeTriton:
         self.unload_fails = False
         self.unload_hangs = False  # like a dead stub: unload never finishes, state stays UNLOADING
         self.unloading = False
+        self.drain_s = 0.0  # like a loaded engine draining its queue: UNLOADING for this long, memory held
+        self._drain_until = 0.0
+        self._draining_util = 0.0
         self.live = True
         self.other_used = 1 * 1024**3  # memory used by processes other than the engine
         self.report_gpu = True
@@ -44,9 +47,14 @@ class FakeTriton:
             self.loaded = json.load(f)
         return self
 
+    def _draining(self) -> bool:
+        return asyncio.get_event_loop().time() < self._drain_until
+
     @property
     def gpu(self) -> Tuple[int, int]:
         engine = int(self.loaded["gpu_memory_utilization"] * TOTAL) if self.loaded else 0
+        if self._draining():
+            engine += int(self._draining_util * TOTAL)
         return self.other_used + engine, TOTAL
 
     def transport(self) -> httpx.MockTransport:
@@ -74,11 +82,15 @@ class FakeTriton:
                 return httpx.Response(403, json={"error": "This API is restricted"})
             if path == "/v2/repository/index":
                 state = "LOADING" if self.loading else ("READY" if self.loaded else
-                                                         ("UNLOADING" if self.unloading else "UNAVAILABLE"))
+                                                         ("UNLOADING" if self.unloading or self._draining()
+                                                          else "UNAVAILABLE"))
                 return httpx.Response(200, json=[{"name": MODEL, "version": "1", "state": state}])
             if path.endswith("/unload"):
                 if self.unload_fails:
                     return httpx.Response(500, json={"error": "unload failed"})
+                if self.loaded and self.drain_s:
+                    self._drain_until = asyncio.get_event_loop().time() + self.drain_s
+                    self._draining_util = self.loaded["gpu_memory_utilization"]
                 self.loaded = None
                 self.unloading = self.unload_hangs
                 return httpx.Response(200)

@@ -19,7 +19,7 @@ from fake_triton import ADMIN_KEY, INFER_KEY, MODEL, TOTAL, FakeTriton
 
 GiB = 1024**3
 FAST = ExecutorSettings(load_timeout_s=0.5, unload_timeout_s=0.5, ready_poll_s=0.01, gpu_release_timeout_s=0.1,
-                        verify_timeout_s=0.5, engine_overhead_bytes=int(0.5 * GiB))
+                        verify_timeout_s=0.5, drain_timeout_s=1.0, engine_overhead_bytes=int(0.5 * GiB))
 
 
 class Clock:

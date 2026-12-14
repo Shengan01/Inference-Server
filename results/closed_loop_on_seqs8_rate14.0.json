@@ -1,0 +1,198 @@
+{
+  "what": "Closed-loop run on the real engine (open-loop Poisson load at a fixed rate)",
+  "engine": "tritonserver 24.06-vllm-python-py3 (vllm_obs), vLLM 0.4.3, Qwen2-0.5B-Instruct GPTQ INT4",
+  "gpu": "NVIDIA GeForce RTX 4080 SUPER",
+  "date": "2026-12-14 12:30:11",
+  "args": {
+    "mode": "on",
+    "start_seqs": 8,
+    "util": 0.4,
+    "rate": 14.0,
+    "duration": 360.0,
+    "max_tokens": 128,
+    "seed": 1,
+    "timeout": 120,
+    "interval": 10,
+    "out": null
+  },
+  "slo": {
+    "ttft_p95_s": 1.0,
+    "tpot_p95_s": 0.05
+  },
+  "start_config": {
+    "max_num_seqs": 8,
+    "gpu_memory_utilization": 0.4
+  },
+  "end_config": {
+    "max_num_seqs": 16,
+    "gpu_memory_utilization": 0.4
+  },
+  "requests": 5124,
+  "ok": 4619,
+  "failed": 505,
+  "failures": {
+    "HTTP 404": 505
+  },
+  "client_latency_s": {
+    "p50": 0.831,
+    "p95": 23.359,
+    "p99": 28.352
+  },
+  "reloads": 1,
+  "reload_downtime_s": [
+    39.788
+  ],
+  "windows_30s": [
+    {
+      "from_s": 0,
+      "sent": 460,
+      "ok": 460,
+      "failed": 0,
+      "client_latency_p50_s": 6.174,
+      "client_latency_p95_s": 12.132,
+      "engine_ttft_p95_s_max": 6.8726415094339615,
+      "failures": {},
+      "max_num_seqs": 8
+    },
+    {
+      "from_s": 30,
+      "sent": 444,
+      "ok": 444,
+      "failed": 0,
+      "client_latency_p50_s": 18.971,
+      "client_latency_p95_s": 24.058,
+      "engine_ttft_p95_s_max": 10.0,
+      "failures": {},
+      "max_num_seqs": 8
+    },
+    {
+      "from_s": 60,
+      "sent": 424,
+      "ok": 179,
+      "failed": 245,
+      "client_latency_p50_s": 27.256,
+      "client_latency_p95_s": 28.914,
+      "engine_ttft_p95_s_max": 10.0,
+      "failures": {
+        "HTTP 404": 245
+      },
+      "max_num_seqs": 8
+    },
+    {
+      "from_s": 90,
+      "sent": 377,
+      "ok": 117,
+      "failed": 260,
+      "client_latency_p50_s": 0.802,
+      "client_latency_p95_s": 7.249,
+      "engine_ttft_p95_s_max": null,
+      "failures": {
+        "HTTP 404": 260
+      },
+      "max_num_seqs": null
+    },
+    {
+      "from_s": 120,
+      "sent": 452,
+      "ok": 452,
+      "failed": 0,
+      "client_latency_p50_s": 0.834,
+      "client_latency_p95_s": 1.059,
+      "engine_ttft_p95_s_max": 0.21013157894736834,
+      "failures": {},
+      "max_num_seqs": 16
+    },
+    {
+      "from_s": 150,
+      "sent": 426,
+      "ok": 426,
+      "failed": 0,
+      "client_latency_p50_s": 0.82,
+      "client_latency_p95_s": 1.21,
+      "engine_ttft_p95_s_max": 0.4025735294117647,
+      "failures": {},
+      "max_num_seqs": 16
+    },
+    {
+      "from_s": 180,
+      "sent": 425,
+      "ok": 425,
+      "failed": 0,
+      "client_latency_p50_s": 0.803,
+      "client_latency_p95_s": 1.046,
+      "engine_ttft_p95_s_max": 0.40937499999999993,
+      "failures": {},
+      "max_num_seqs": 16
+    },
+    {
+      "from_s": 210,
+      "sent": 410,
+      "ok": 410,
+      "failed": 0,
+      "client_latency_p50_s": 0.794,
+      "client_latency_p95_s": 0.912,
+      "engine_ttft_p95_s_max": 0.18599999999999967,
+      "failures": {},
+      "max_num_seqs": 16
+    },
+    {
+      "from_s": 240,
+      "sent": 430,
+      "ok": 430,
+      "failed": 0,
+      "client_latency_p50_s": 0.831,
+      "client_latency_p95_s": 1.288,
+      "engine_ttft_p95_s_max": 0.2660714285714282,
+      "failures": {},
+      "max_num_seqs": 16
+    },
+    {
+      "from_s": 270,
+      "sent": 410,
+      "ok": 410,
+      "failed": 0,
+      "client_latency_p50_s": 0.789,
+      "client_latency_p95_s": 0.908,
+      "engine_ttft_p95_s_max": 0.46499999999999997,
+      "failures": {},
+      "max_num_seqs": 16
+    },
+    {
+      "from_s": 300,
+      "sent": 442,
+      "ok": 442,
+      "failed": 0,
+      "client_latency_p50_s": 0.81,
+      "client_latency_p95_s": 0.999,
+      "engine_ttft_p95_s_max": 0.12149999999999977,
+      "failures": {},
+      "max_num_seqs": 16
+    },
+    {
+      "from_s": 330,
+      "sent": 424,
+      "ok": 424,
+      "failed": 0,
+      "client_latency_p50_s": 0.801,
+      "client_latency_p95_s": 0.936,
+      "engine_ttft_p95_s_max": 0.21774999999999992,
+      "failures": {},
+      "max_num_seqs": 16
+    }
+  ],
+  "actions": [
+    {
+      "tick": 5,
+      "state": "serving",
+      "action": "apply",
+      "outcome": "success",
+      "verdict": "execute",
+      "reason": "TTFT 10.000 s over SLO, 263 waiting at the cap (8/8): raise the cap",
+      "config": {
+        "max_num_seqs": 16,
+        "gpu_memory_utilization": 0.4
+      },
+      "downtime_s": 39.788
+    }
+  ]
+}

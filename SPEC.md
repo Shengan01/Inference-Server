@@ -152,6 +152,13 @@ The reload sequence, with each step checked:
 7. On any failure: restore the LKG files, load, verify again. Report `success: false`, the stage
    that failed, whether rollback succeeded, and total downtime.
 
+**Reload under load (measured in Phase 2):** Triton drains an unloading model, so the old engine first
+finishes its queued requests. In the closed-loop run (`results/closed_loop_on_seqs8_rate14.0.json`) the
+unload took 31.4 s with ~260 requests queued at `max_num_seqs=8`, and the whole change 39.8 s; the 505
+requests that arrived meanwhile got HTTP 404. A policy change therefore waits for the drain (up to
+`drain_timeout_s`, 300 s), and an abandoned unload rolls back instead of leaving the model down. Avoiding
+this cost would need a second engine loaded side by side (twice the memory); not in scope.
+
 Self-healing cases, each with a fault-injection test:
 
 | Fault | Detection | Action |

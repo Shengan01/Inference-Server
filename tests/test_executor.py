@@ -13,7 +13,8 @@ from fake_triton import ADMIN_KEY, INFER_KEY, MODEL, TOTAL, FakeTriton
 
 GiB = 1024**3
 FAST = ExecutorSettings(
-    load_timeout_s=0.5, unload_timeout_s=0.5, ready_poll_s=0.01, gpu_release_timeout_s=0.2, verify_timeout_s=0.5
+    load_timeout_s=0.5, unload_timeout_s=0.5, ready_poll_s=0.01, gpu_release_timeout_s=0.2, verify_timeout_s=0.5,
+    drain_timeout_s=1.0,
 )
 
 
@@ -199,3 +200,35 @@ async def test_applying_to_an_unloaded_model_does_not_wait_for_gpu_memory_to_be_
     fake.loaded = None
     res = await ex.apply(EngineConfig(32, 0.35), reason="test")
     assert res.success and res.duration_s < 1.0, res.to_dict()
+
+
+async def test_a_change_waits_for_the_old_engine_to_drain_its_queue(env):
+    """Under load Triton drains queued requests before the old engine goes; that is progress, not a hang."""
+    fake, store, ex = env
+    await ex.bootstrap()
+    ex.settings.unload_timeout_s, ex.settings.drain_timeout_s = 0.1, 2.0
+    fake.drain_s = 0.4
+    res = await ex.apply(EngineConfig(64, 0.4), reason="test")
+    assert res.success, res.to_dict()
+    assert running(fake) == EngineConfig(64, 0.4)
+
+
+async def test_a_change_whose_unload_never_completes_brings_the_old_config_back(env):
+    """If the unload is abandoned, the model is already going away: roll back instead of leaving it down."""
+    fake, store, ex = env
+    await ex.bootstrap()
+    ex.settings.unload_timeout_s, ex.settings.drain_timeout_s = 0.1, 0.2
+    fake.drain_s = 0.5
+    res = await ex.apply(EngineConfig(64, 0.4), reason="test")
+    assert not res.success and res.rolled_back and res.rollback_ok, res.to_dict()
+    assert running(fake) == EngineConfig(32, 0.4)
+
+
+async def test_healing_does_not_load_next_to_a_draining_engine_that_holds_the_memory(env):
+    fake, store, ex = env
+    await ex.bootstrap()
+    ex.settings.unload_timeout_s, ex.settings.drain_timeout_s = 0.1, 2.0
+    fake.other_used = int(0.3 * TOTAL)  # with the draining engine's 0.4, another 0.4 does not fit
+    fake.drain_s = 0.5
+    res = await ex.restore_lkg(reason="test")
+    assert res.success and "unload_stuck" not in res.details["timings_s"], res.to_dict()

@@ -30,7 +30,8 @@ GiB = 1024**3
 @dataclass
 class ExecutorSettings:
     load_timeout_s: float = 300.0
-    unload_timeout_s: float = 30.0
+    unload_timeout_s: float = 30.0  # for the unload call, and how long healing waits before suspecting a dead stub
+    drain_timeout_s: float = 300.0  # how long the old engine may take to finish its queued requests
     ready_poll_s: float = 0.5
     gpu_release_timeout_s: float = 30.0
     verify_timeout_s: float = 60.0
@@ -46,6 +47,7 @@ class ExecutorSettings:
     def from_env(cls) -> "ExecutorSettings":
         s = cls()
         for name, cast in (("load_timeout_s", float), ("unload_timeout_s", float), ("verify_timeout_s", float),
+                           ("drain_timeout_s", float),
                            ("gpu_release_timeout_s", float), ("engine_overhead_bytes", int),
                            ("kv_bytes_per_token", int)):
             value = os.getenv(f"EXECUTOR_{name.upper()}")
@@ -197,7 +199,18 @@ class Executor:
             await self._unload_and_wait(used_before=used if loaded else None, engine_bytes=engine_bytes)
         except StageError as e:
             res.message = str(e)
-            res.running = res.previous if await self.triton.model_ready() else None
+            if await self.triton.model_ready():
+                res.running = res.previous  # nothing changed
+                return res
+            # The old engine is going away anyway (Triton finishes an unload it has accepted): bring the
+            # last known good config back instead of leaving the model down.
+            res.rolled_back = True
+            rb_ok, rb_stage, rb_msg = await self._replace_engine(rollback_doc)
+            res.rollback_ok = rb_ok
+            res.running = _cfg(rollback_doc) if rb_ok else None
+            res.details["rollback"] = {"stage": rb_stage, "message": rb_msg}
+            if rb_ok:
+                res.downtime_s = round(time.monotonic() - t_down, 3)
             return res
 
         # 3. Write, load, wait ready, verify.
@@ -223,7 +236,14 @@ class Executor:
         try:
             # Only a loaded engine has memory to give back; waiting for an unloaded one only costs time.
             gpu = await self.triton.gpu_memory() if await self.triton.model_ready() else None
-            await self._unload_and_wait(used_before=gpu[0] if gpu else None, engine_bytes=None, tolerate_stuck=True)
+            util = float(doc["gpu_memory_utilization"])
+            max_len = int(doc.get("max_model_len", 2048))
+
+            async def fits() -> bool:  # next to everything that holds GPU memory right now
+                now = await self.triton.gpu_memory()
+                return bool(now) and check_memory(util, now[0], now[1], max_len, self.settings)[0]
+
+            await self._unload_and_wait(used_before=gpu[0] if gpu else None, engine_bytes=None, fits=fits)
         except StageError as e:
             return False, e.stage, str(e)
         return await self._bring_up(doc)
@@ -261,44 +281,50 @@ class Executor:
             self.triton.generate(s.verify_prompt, s.verify_max_tokens, timeout=s.verify_timeout_s), s.verify_timeout_s
         )
 
-    async def _unload_and_wait(self, used_before: Optional[int], engine_bytes: Optional[int],
-                               tolerate_stuck: bool = False) -> None:
+    async def _unload_and_wait(self, used_before: Optional[int], engine_bytes: Optional[int], fits=None) -> None:
         """Unload and wait until the old engine and its GPU memory are gone.
 
-        tolerate_stuck (rollback and healing only): when the old engine never finishes unloading, which is
-        what Triton 24.06 does after the Python stub died (state UNLOADING forever, the stub's memory already
-        freed), carry on: Triton loads a new instance next to the stuck one. A policy change does not
-        tolerate it and is aborted with nothing written.
+        Under load the old engine first finishes its queued requests (Triton drains an unloading model), so
+        the wait allows drain_timeout_s. `fits` (rollback and healing only) handles a stub that died: Triton
+        24.06 then keeps the model UNLOADING forever. After unload_timeout_s, if the config to load fits next
+        to the memory in use now (a dead stub has freed its memory, a draining engine has not), load anyway:
+        Triton accepts a load next to the stuck instance. A policy change never does this.
         """
         s = self.settings
         # A model that is still LOADING (e.g. after a client-side timeout) must finish first.
         await self._poll(self._not_loading, True, s.load_timeout_s)
-        await self._poll(self._not_transitioning, True, s.unload_timeout_s)
+        problem = None
         try:
-            await asyncio.wait_for(self.triton.unload(timeout=s.unload_timeout_s), s.unload_timeout_s)
+            if await self.triton.model_state() != "UNLOADING":  # already unloading: wait for it, do not repeat
+                await asyncio.wait_for(self.triton.unload(timeout=s.unload_timeout_s), s.unload_timeout_s)
             self._mark("unload_returned")
-            unloaded = await self._poll(self._unloaded, True, s.unload_timeout_s)
-            problem = None if unloaded else f"model still loaded {s.unload_timeout_s:.0f} s after unload"
         except asyncio.TimeoutError:
             problem = f"unload timed out after {s.unload_timeout_s:.0f} s"
         except Exception as e:  # noqa: BLE001
             problem = f"unload failed: {e}"
-        if problem:
-            if tolerate_stuck and await self.triton.model_state() == "UNLOADING" \
-                    and not await self.triton.model_ready():
-                logger.warning(f"{problem}; the old engine is stuck UNLOADING (dead stub), loading anyway")
+        start = time.monotonic()
+        while True:
+            if problem is None and await self._unloaded():
+                break
+            waited = time.monotonic() - start
+            if fits is not None and (problem or waited >= s.unload_timeout_s) \
+                    and await self.triton.model_state() == "UNLOADING" and not await self.triton.model_ready() \
+                    and await fits():
+                logger.warning(f"old engine still UNLOADING after {waited:.0f} s and the new config fits next to "
+                               f"it: loading anyway (dead stub){'; ' + problem if problem else ''}")
                 self._mark("unload_stuck")
                 return
-            raise StageError("unload", problem)
+            if problem:
+                raise StageError("unload", problem)
+            if waited >= s.drain_timeout_s:
+                raise StageError("unload", f"model still unloading {s.drain_timeout_s:.0f} s after unload")
+            await asyncio.sleep(s.ready_poll_s)
         self._mark("unloaded")
         await self._wait_gpu_released(used_before, engine_bytes)
         self._mark("gpu_released")
 
     async def _not_loading(self) -> bool:
         return await self.triton.model_state() != "LOADING"
-
-    async def _not_transitioning(self) -> bool:
-        return await self.triton.model_state() not in ("LOADING", "UNLOADING")
 
     async def _unloaded(self) -> bool:
         return (await self.triton.model_state()) not in ("READY", "LOADING", "UNLOADING", None) \
