@@ -32,20 +32,31 @@ scripts/engine_up.sh up                                     # real Triton 24.06 
 - [x] 1.8 MCP: truthful tools (`get_health_status`, `get_engine_config`, `reconfigure_server`,
       `set_engine_config`); protocol test with the official client.
 
-## Phase 2: Rule-based closed loop and self-healing
+## Phase 2: Rule-based closed loop and self-healing (done, awaiting approval)
 
-- [ ] 2.1 `Observation` from Prometheus (TTFT and TPOT p95 from histograms, running, waiting,
-      KV, rate) plus a direct health probe. Missing data is explicit, never zero.
-- [ ] 2.2 `Policy` interface; `RulesPolicy`.
-- [ ] 2.3 Guardrails: bounds, step size, hysteresis, cooldown, reloads/hour, dry-run, kill switch,
-      all enforced in the Executor path.
-  - Verify: table-driven unit tests for each rule.
-- [ ] 2.4 Loop task in the agent process; decision log (JSONL + Prometheus counters); Grafana
-      panels switched to `vllm:*` metrics; alerts rewritten on the real signals; Alertmanager
-      webhook to the agent (logged as an input event only).
-- [ ] 2.5 Fault tests (`tests/faults/`): external unload, stub kill, bad args, VRAM hog → OOM,
-      Triton process kill, SLO breach under load. Each asserts detection, action, verified
-      recovery and a log entry.
+Reproduce:
+
+```
+.venv-agent/bin/pytest -q                                          # unit tests incl. loop, guardrails, healing
+scripts/engine_up.sh up
+.venv-agent/bin/pytest -m engine tests/faults -v -s                # fault injection on the real engine
+.venv-agent/bin/python scripts/closed_loop_run.py --mode dry-run --start-seqs 8 --rate R --duration 360
+.venv-agent/bin/python scripts/closed_loop_run.py --mode on      --start-seqs 8 --rate R --duration 360
+```
+
+- [x] 2.0 Reload downtime cut: `vllm_obs` polls for shutdown every 0.1 s (stock: 5 s); median 13.95 s → 9.89 s.
+- [x] 2.1 Monitor (`autonomic/monitor.py`): reads vLLM `:8003` and Triton directly; p95 TTFT and TPOT
+      from histogram bucket deltas over a 30 s window; reset on engine restart; missing data is None.
+- [x] 2.2 `Policy` interface (`autonomic/policy.py`); `RulesPolicy`.
+- [x] 2.3 Guardrails (`autonomic/guardrails.py`): bounds, step, hysteresis, cooldown, reloads/hour,
+      dry-run, kill switch, heal budget; table-driven tests.
+- [x] 2.4 Controller (`autonomic/controller.py`) running in the agent; decision log (JSONL, API,
+      counters); `/autonomic`, `/autonomic/decisions`, `POST /autonomic/mode`; Grafana latency and
+      queue panels on `vllm:*`; base dry-run, GPU overlay on. Not done: Alertmanager webhook to the
+      agent (the loop reads the engine itself; an alert would only duplicate that input).
+- [x] 2.5 Fault tests (`tests/faults/`, real engine): external unload, dead stub behind a READY flag,
+      failed external load (bad args), GPU hog → LKG would OOM, unresponsive Triton.
+- [x] 2.6 Closed-loop run under open-loop load (`scripts/closed_loop_run.py`, `results/closed_loop_*`).
 
 ## Phase 3: Model pipeline and evaluation
 

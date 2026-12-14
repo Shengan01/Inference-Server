@@ -75,3 +75,13 @@ def test_missing_metrics_clear_the_window():
     w.add(EngineSnapshot(t=5))  # engine metrics unreachable
     sig = w.signals()
     assert sig["requests_running"] is None and sig["ttft_p95_s"] is None
+
+
+def test_window_recovers_when_metrics_come_back_after_a_gap():
+    w = SignalWindow(window_s=30)
+    w.add(parse_engine_metrics(vllm_text({"0.1": 5}, 5), t=0))
+    w.add(EngineSnapshot(t=5))  # engine unreachable
+    w.add(parse_engine_metrics(vllm_text({"0.1": 9}, 9), t=10))  # back
+    assert w.signals()["ttft_p95_s"] is None  # one snapshot since the gap: no window yet
+    w.add(parse_engine_metrics(vllm_text({"0.1": 12}, 12), t=15))
+    assert w.signals()["request_rate_rps"] == pytest.approx(3 / 5)

@@ -31,6 +31,8 @@ class FakeTriton:
         self.load_hangs = False
         self.generate_fails = False
         self.unload_fails = False
+        self.unload_hangs = False  # like a dead stub: unload never finishes, state stays UNLOADING
+        self.unloading = False
         self.live = True
         self.other_used = 1 * 1024**3  # memory used by processes other than the engine
         self.report_gpu = True
@@ -71,12 +73,14 @@ class FakeTriton:
             if request.headers.get("admin-key") != ADMIN_KEY:
                 return httpx.Response(403, json={"error": "This API is restricted"})
             if path == "/v2/repository/index":
-                state = "LOADING" if self.loading else ("READY" if self.loaded else "UNAVAILABLE")
+                state = "LOADING" if self.loading else ("READY" if self.loaded else
+                                                         ("UNLOADING" if self.unloading else "UNAVAILABLE"))
                 return httpx.Response(200, json=[{"name": MODEL, "version": "1", "state": state}])
             if path.endswith("/unload"):
                 if self.unload_fails:
                     return httpx.Response(500, json={"error": "unload failed"})
                 self.loaded = None
+                self.unloading = self.unload_hangs
                 return httpx.Response(200)
             if path.endswith("/load"):
                 self.load_count += 1
@@ -94,6 +98,7 @@ class FakeTriton:
                     self.loaded = None
                     return httpx.Response(400, json={"error": "failed to load 'finance-qwen': CUDA out of memory"})
                 self.loaded = doc
+                self.unloading = False  # Triton 24.06 loads a new instance while the old one is stuck unloading
                 return httpx.Response(200)
         if path == f"/v2/models/{MODEL}/generate":
             if request.headers.get("infer-key") != INFER_KEY:

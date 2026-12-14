@@ -45,11 +45,11 @@ def env(tmp_path):
     clock = Clock()
     log = DecisionLog(str(tmp_path / "decisions.jsonl"))
 
-    def make(mode="on", monitor=None, **gs):
+    def make(mode="on", monitor=None, stuck_after_s=90.0, **gs):
         gs.setdefault("cooldown_s", 120)
         mon = monitor or Monitor(client, None, probe_every_s=0, clock=clock)
         return Controller(mon, ex, store, RulesPolicy(SLO()), Guardrails(GuardrailSettings(mode=mode, **gs)), log,
-                          probe_failures_to_heal=2, clock=clock)
+                          probe_failures_to_heal=2, stuck_after_s=stuck_after_s, clock=clock)
 
     return fake, store, ex, clock, log, make
 
@@ -227,3 +227,16 @@ async def test_model_that_is_loading_is_left_alone(env):
     fake.loaded, fake.loading = None, True  # someone else's load is in progress
     rec = await make().tick()
     assert rec["state"] == "transitioning" and rec["action"] == "none" and fake.load_count == 0
+
+
+async def test_model_stuck_unloading_is_healed_after_the_grace_period(env):
+    fake, store, ex, clock, log, make = env
+    await ex.bootstrap()
+    ctl = make(stuck_after_s=60)
+    fake.unload_hangs = True
+    await ex.triton.unload()  # the stub died: unload never finishes
+    rec = await ctl.tick()
+    assert rec["state"] == "transitioning" and rec["action"] == "none"
+    clock.t += 61
+    rec = await ctl.tick()
+    assert rec["action"] == "heal" and rec["outcome"] == "success" and "UNLOADING" in rec["reason"], rec

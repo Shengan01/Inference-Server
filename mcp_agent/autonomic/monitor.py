@@ -84,7 +84,7 @@ class SignalWindow:
 
     def add(self, snap: EngineSnapshot) -> None:
         last = self.snaps[-1] if self.snaps else None
-        if snap.ttft_count is None or (last is not None and _went_down(last, snap)):
+        if snap.ttft_count is None or (last is not None and (last.ttft_count is None or _went_down(last, snap))):
             self.snaps.clear()  # no data, or a new engine: counters restarted
         if snap.ttft_count is not None or not self.snaps:
             self.snaps.append(snap)
@@ -180,7 +180,7 @@ class Monitor:
                 await self.triton.generate("Reply with the word OK.", 4, timeout=30)
                 probe_ok = True
             except Exception as e:  # noqa: BLE001 - any failure of a real request is a failed probe
-                probe_ok, probe_error = False, str(e)[:300]
+                probe_ok, probe_error = False, f"{type(e).__name__}: {e}"[:300]
         gpu = await self.triton.gpu_memory() if live else None
         sig = self.window.signals()
         return Observation(

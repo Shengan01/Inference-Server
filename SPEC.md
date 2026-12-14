@@ -43,8 +43,9 @@ the session scratchpad, not in the repo.
    `enforce_eager`). About 6.6 s of it is the old engine shutting down after Triton's unload call has
    already returned, about 0.5 s waiting for its GPU memory, and about 6.8 s loading. The Phase 0 figure
    of 7.3 s was wrong: that probe loaded the new engine while the old one was still shutting down, which
-   is exactly the race the executor now avoids. The near-constant shutdown time looks like a fixed wait
-   in the backend; it is not yet investigated.
+   is exactly the race the executor now avoids. **Phase 2:** the near-constant shutdown was the stock
+   backend's 5 s poll of its shutdown flag; `vllm_obs` polls every 0.1 s, and the measured downtime is now
+   **median 9.89 s (10 of 10 verified reloads), unload stage 3.07 s instead of 6.62 s.**
 5. **Docs rule we currently break:** Triton requires that files in a model directory are not
    modified while that model is loading or unloading. The agent writes them at any time.
 6. **Local training env is broken.** `.venv` was built for Python 3.10, which is no longer on
@@ -62,8 +63,8 @@ the session scratchpad, not in the repo.
 
 ```
             ┌──────────────── autonomic-agent (one process, one writer) ────────────────┐
- Prometheus │ Monitor ──► Analyze ──► Policy.decide() ──► Guardrails ──► Executor ──► Verify │
- (1 s)  ───►│  signals     SLO,       rules | qlearn |     bounds,         lock,       real  │
+ vLLM :8003 │ Monitor ──► Analyze ──► Policy.decide() ──► Guardrails ──► Executor ──► Verify │
+ Triton ───►│  signals     SLO,       rules | qlearn |     bounds,         lock,       real  │
  Triton     │  + health    health     llm (via MCP)        cooldown,       write,      gen   │
  /v2/health │                                              budget,         reload      req   │
             │                                              dry-run, kill   rollback ◄──fail  │
@@ -72,16 +73,25 @@ the session scratchpad, not in the repo.
 ```
 
 - **One process, one writer.** The loop, the REST API and the MCP server share one `Executor`
-  behind an async lock. Every path that changes the engine, including MCP calls from an outside
-  LLM, goes through the same guardrails. Guardrails are never part of a policy.
+  behind an async lock. Every policy's proposal, including the LLM's (Phase 4: a `propose_config`
+  MCP tool), goes through the same guardrails. Guardrails are never part of a policy.
+- **Operator overrides (decided in Phase 2).** The existing REST and MCP change tools
+  (`/reconfigure*`, `reconfigure_server`, `set_engine_config`) are manual operator actions: the
+  executor's hard bounds, memory check, verification and rollback apply, the loop's hysteresis and
+  cooldown do not, and they still count against the loop's cooldown and hourly budget. The kill
+  switch stops the loop, not the operator. The mode is changeable only through REST with the control
+  token, never through MCP.
 - **Policy interface:** `decide(obs: Observation) -> Proposal | None`, where `Proposal` is
   `{max_num_seqs, gpu_memory_utilization, reason}`. Rules, Q-learning and the LLM implement it.
   Policies cannot reload anything themselves.
 - **The LLM policy acts through MCP.** It is an MCP client of the agent's own MCP server. It reads
   metrics through MCP tools and submits its decision with a `propose_config` tool. Guardrails
   and verification still apply.
-- **Signals from Prometheus** (one source, also used by Grafana). Health comes straight from
-  Triton (`/v2/health/ready`, `/v2/models/finance-qwen/ready`) and from a real generate probe.
+- **Signals straight from the engine (changed in Phase 2).** The loop reads vLLM's metrics on `:8003`
+  and Triton's health, model state and GPU memory itself, and computes the p95 values over a rolling
+  window from histogram bucket deltas (Prometheus' `histogram_quantile` semantics). So self-healing does
+  not depend on the monitoring stack, and decisions do not wait for scrapes. Prometheus and Grafana
+  scrape the same endpoints for people. Health also comes from a real generate probe.
 - **Last known good (LKG) config** is persisted next to `model.json` on the model volume. It is
   updated only after a verified change.
 
@@ -107,14 +117,24 @@ the metric names stay the same (`vllm:*`).
 - **SLO (explicit, configurable):** p95 TTFT ≤ 1.0 s and p95 TPOT ≤ 50 ms over a 30 s window,
   computed from the histograms. The defaults are placeholders until the Phase 2 calibration run.
 - **Knobs:** `max_num_seqs` within [8, 512], `gpu_memory_utilization` within [0.30, 0.70].
-- **Guardrails:** step at most ×2 or ÷2 per action; hysteresis (act on breach only after 3
-  consecutive windows, scale down only below 50% of the SLO for 5 windows); cooldown 120 s
-  after any reload; at most 6 reloads per hour; dry-run (decide and log, no execution); a kill
-  switch (env var + authenticated endpoint) that stops execution but keeps monitoring and logging.
-- **Decision log:** one JSON line per loop iteration that decides anything, with the inputs
-  (signal values and window), policy, proposal, guardrail verdict, action, verification result,
-  rollback, and downtime in ms. It is also exported as Prometheus counters
-  (`autonomic_decisions_total{policy,outcome}`, `autonomic_reload_downtime_seconds`).
+- **Rules (as built):** TTFT over the SLO with requests waiting at the cap → `max_num_seqs` ×2; the
+  same with the KV cache ≥ 90% full → `gpu_memory_utilization` +0.1; TTFT over with nothing waiting →
+  hold (the cap is not the cause); TPOT over with TTFT under half its SLO → ÷2; both over → hold;
+  missing data → hold. No scale-down on low load alone: a smaller cap makes nothing faster then and
+  costs a reload (this replaces the "below 50% for 5 windows" rule of the plan).
+- **Guardrails:** clamp to the bounds and to a step of ×2 / ÷2 and ±0.1; hysteresis (the same
+  proposal 3 ticks in a row to go up, 5 to go down; tick = 10 s, window = 30 s); cooldown 120 s after
+  any reload (the loop's or an operator's); at most 6 reloads per hour; mode `on` | `dry-run`
+  (default in code and in the base manifests) | `off` (kill switch: nothing executes, healing
+  included; monitoring and logging continue), set by `AUTONOMIC_MODE` or `POST /autonomic/mode`.
+  Healing skips hysteresis and cooldown but has its own budget (3 per 10 min), so a model that keeps
+  failing does not cause a reload loop.
+- **Decision log:** one JSON line per tick (holds included), with the inputs (the whole observation),
+  the running config, policy, proposal, guardrail verdict, action, outcome and the executor's result
+  (stages, timings, rollback, downtime). In memory (last 500, `GET /autonomic/decisions`), as a file
+  (`DECISION_LOG_PATH`, rotated at 20 MB) and as counters on `/metrics/config`
+  (`autonomic_decisions_total{policy,action,outcome}`, `autonomic_last_reload_downtime_seconds`,
+  `autonomic_mode`).
 
 ## 6. Executor and self-healing
 
@@ -137,10 +157,10 @@ Self-healing cases, each with a fault-injection test:
 | Fault | Detection | Action |
 | :-- | :-- | :-- |
 | Model unloaded (external unload) | model-ready is false while the server is live | load LKG, verify |
-| Model dead (stub crashed, generate fails while "ready") | probe generate fails N times | unload + load LKG, verify |
+| Model dead (stub crashed, generate fails while "ready") | probe generate fails 2 ticks in a row while the engine completes no requests (a probe that times out under load is not death) | unload + load LKG, verify. Found on 24.06: after a stub crash Triton still reports READY, and the unload never finishes (UNLOADING forever); healing then loads anyway, which Triton accepts. A model stuck UNLOADING for 90 s is healed the same way |
 | Failed load (bad engine args) | load ≠ 200 or ready timeout | roll back to LKG |
-| OOM on load (a VRAM hog started first) | load error mentions CUDA OOM, or engine init fails | roll back with a lower `gpu_memory_utilization` within bounds, or hold the LKG if it still fits |
-| Triton process dead | `/v2/health/live` fails | rely on the kubelet restart; the loop goes to "wait", does not act, then verifies after restart |
+| OOM on load (a VRAM hog started first) | the LKG is predicted not to fit next to the other processes' memory | restore the LKG with the largest `gpu_memory_utilization` that fits within the bounds; if none fits, wait (logged) |
+| Triton process dead | `/v2/health/live` fails | rely on the kubelet restart; the loop goes to "wait", does not act, then verifies after restart (tested by pausing the container) |
 | SLO breach | §5 | the policy proposes, the guardrails decide |
 
 ## 7. Proof plan and the honest risk

@@ -159,3 +159,43 @@ def test_check_memory(new_util, others_gib, max_model_len, ok):
     good, _ = check_memory(new_util, others_bytes=others_gib * GiB, total_bytes=TOTAL, max_model_len=max_model_len,
                            settings=ExecutorSettings())
     assert good is ok
+
+
+async def test_restore_proceeds_when_the_old_engine_never_finishes_unloading(env):
+    """A dead stub leaves the model UNLOADING forever (seen on Triton 24.06); healing loads anyway."""
+    fake, store, ex = env
+    await ex.bootstrap()
+    fake.generate_fails = True
+    fake.unload_hangs = True
+    fake.generate_fails = False  # the new engine works
+    res = await ex.restore_lkg(reason="dead engine")
+    assert res.success, res.to_dict()
+    assert "unload_stuck" in res.details["timings_s"]
+    assert running(fake) == EngineConfig(32, 0.4)
+
+
+async def test_a_change_is_aborted_when_the_old_engine_never_finishes_unloading(env):
+    """For a policy change nothing is written while the old engine is in an unknown state."""
+    fake, store, ex = env
+    await ex.bootstrap()
+    fake.unload_hangs = True
+    res = await ex.apply(EngineConfig(64, 0.4), reason="test")
+    assert not res.success and res.stage == "unload"
+    assert EngineConfig.from_doc(store.read()) == EngineConfig(32, 0.4)
+
+
+async def test_restoring_an_unloaded_model_does_not_wait_for_gpu_memory_to_be_released(env):
+    fake, store, ex = env
+    await ex.bootstrap()
+    ex.settings.gpu_release_timeout_s = 3.0
+    fake.loaded = None  # nothing holds engine memory
+    res = await ex.restore_lkg(reason="test")
+    assert res.success and res.duration_s < 1.0, res.to_dict()
+
+
+async def test_applying_to_an_unloaded_model_does_not_wait_for_gpu_memory_to_be_released(env):
+    fake, store, ex = env
+    ex.settings.gpu_release_timeout_s = 3.0
+    fake.loaded = None
+    res = await ex.apply(EngineConfig(32, 0.35), reason="test")
+    assert res.success and res.duration_s < 1.0, res.to_dict()

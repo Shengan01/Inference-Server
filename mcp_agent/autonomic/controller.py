@@ -87,7 +87,8 @@ class DecisionLog:
 
 class Controller:
     def __init__(self, monitor, executor: Executor, store: ModelJsonStore, policy: Policy, guardrails: Guardrails,
-                 log: DecisionLog, interval_s: float = 10.0, probe_failures_to_heal: int = 2, clock=time.monotonic):
+                 log: DecisionLog, interval_s: float = 10.0, probe_failures_to_heal: int = 2,
+                 stuck_after_s: float = 90.0, clock=time.monotonic):
         self.monitor = monitor
         self.executor = executor
         self.store = store
@@ -96,6 +97,8 @@ class Controller:
         self.log = log
         self.interval_s = interval_s
         self.probe_failures_to_heal = probe_failures_to_heal
+        self.stuck_after_s = stuck_after_s
+        self._transition_since: Optional[float] = None
         self.clock = clock
         self.probe_failures = 0
         self.ticks = 0
@@ -141,14 +144,17 @@ class Controller:
 
         if not obs.live:
             self.probe_failures = 0
+            self._transition_since = None
             rec.update(state="triton_down", reason="Triton is not live: the kubelet restarts it; not acting")
         elif not obs.model_ready:
             self.probe_failures = 0
-            if obs.model_state in ("LOADING", "UNLOADING"):
+            stuck_for = self._stuck_for(obs.model_state, now)
+            if stuck_for is None:
                 rec.update(state="transitioning", reason=f"model is {obs.model_state}; waiting")
             else:
                 rec["state"] = "model_not_ready"
-                await self._heal(rec, obs, current, f"model not ready (state {obs.model_state})", now)
+                why = f"model not ready (state {obs.model_state}" + (f" for {stuck_for:.0f} s)" if stuck_for else ")")
+                await self._heal(rec, obs, current, why, now)
         elif obs.probe_ok is False and not obs.request_rate_rps:
             self.probe_failures += 1
             rec["state"] = "probe_failing"
@@ -162,12 +168,28 @@ class Controller:
         else:
             if obs.probe_ok:
                 self.probe_failures = 0
+            self._transition_since = None
             rec["state"] = "serving"
             if current is None:
                 rec["reason"] = "cannot read the running config; no policy decision"
             else:
                 await self._decide(rec, obs, current, now)
         return self._finish(rec, now)
+
+    def _stuck_for(self, state: Optional[str], now: float) -> Optional[float]:
+        """None while a load or unload may still finish; otherwise how long it has been stuck (0: not transitioning).
+
+        A dead Python stub leaves the model UNLOADING forever on Triton 24.06, so a transition is only waited
+        for up to stuck_after_s (UNLOADING) or the executor's load timeout (LOADING).
+        """
+        if state not in ("LOADING", "UNLOADING"):
+            self._transition_since = None
+            return 0.0
+        if self._transition_since is None:
+            self._transition_since = now
+        limit = self.executor.settings.load_timeout_s if state == "LOADING" else self.stuck_after_s
+        elapsed = now - self._transition_since
+        return elapsed if elapsed >= limit else None
 
     def _finish(self, rec: Dict[str, Any], now: float) -> Dict[str, Any]:
         rec["reloads_last_hour"] = self.guardrails.reloads_last_hour(now)
