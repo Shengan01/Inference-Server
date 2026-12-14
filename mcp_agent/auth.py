@@ -11,7 +11,7 @@ import os
 from typing import Optional
 
 OPEN = {("GET", "/health"), ("GET", "/metrics/config")}
-READ = {("GET", "/status"), ("GET", "/config")}
+READ = {("GET", "/status"), ("GET", "/config"), ("GET", "/autonomic"), ("GET", "/autonomic/decisions")}
 
 
 def required_scope(method: str, path: str) -> Optional[str]:

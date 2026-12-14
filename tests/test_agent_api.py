@@ -56,7 +56,9 @@ def agent(tmp_path_factory):
         TRITON_URL=f"http://127.0.0.1:{triton_port}", TRITON_METRICS_URL=f"http://127.0.0.1:{metrics_port}/metrics",
         MODEL_JSON_PATH=str(model_json), TRITON_ADMIN_KEY="ak", TRITON_INFER_KEY="ik",
         AGENT_READ_TOKEN=READ, AGENT_CONTROL_TOKEN=CONTROL, PROMETHEUS_URL="http://127.0.0.1:1",
-        EXECUTOR_LOAD_TIMEOUT_S="10", EXECUTOR_VERIFY_TIMEOUT_S="10", EXECUTOR_GPU_RELEASE_TIMEOUT_S="2")
+        EXECUTOR_LOAD_TIMEOUT_S="10", EXECUTOR_VERIFY_TIMEOUT_S="10", EXECUTOR_GPU_RELEASE_TIMEOUT_S="2",
+        ENGINE_METRICS_URL=f"http://127.0.0.1:{metrics_port}/metrics", AUTONOMIC_INTERVAL_S="0.2",
+        AUTONOMIC_MODE="dry-run")
     import server  # reads the environment at import
 
     config = uvicorn.Config(server.app, host="127.0.0.1", port=agent_port, log_level="warning")
@@ -77,7 +79,9 @@ def auth(token):
 
 
 ROUTES = [("GET", "/status", "read"), ("GET", "/config", "read"),
+          ("GET", "/autonomic", "read"), ("GET", "/autonomic/decisions", "read"),
           ("POST", "/reconfigure", "control"), ("POST", "/reconfigure/dynamic", "control"),
+          ("POST", "/autonomic/mode", "control"),
           ("POST", "/mcp", "control"), ("GET", "/mcp", "control"), ("GET", "/anything-else", "control")]
 
 
@@ -129,7 +133,8 @@ def test_mcp_protocol_lists_truthful_tools_and_changes_config(agent):
     base, model_json = agent
     tools, cfg, changed, bad = asyncio.run(_mcp(base, CONTROL))
     names = {t.name for t in tools}
-    assert names == {"get_health_status", "get_engine_config", "reconfigure_server", "set_engine_config"}
+    assert names == {"get_health_status", "get_engine_config", "reconfigure_server", "set_engine_config",
+                     "get_autonomic_status"}
     text = " ".join(t.description for t in tools)
     for stale in ("max_queue_delay", "preferred_batch_size", "2-5 seconds"):
         assert stale not in text
@@ -144,3 +149,28 @@ def test_mcp_session_is_refused_without_control_token(agent):
     base, _ = agent
     with pytest.raises(BaseException):
         asyncio.run(_mcp(base, READ))
+
+
+def test_loop_runs_without_any_client_call_and_logs_decisions(agent):
+    base, _ = agent
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        decisions = httpx.get(base + "/autonomic/decisions", headers=auth(READ)).json()
+        if any(d.get("state") == "serving" for d in decisions):
+            break
+        time.sleep(0.2)
+    d = [d for d in decisions if d.get("state") == "serving"][-1]
+    assert d["mode"] == "dry-run" and d["inputs"]["model_ready"] is True and d["proposal"] is not None
+    st = httpx.get(base + "/autonomic", headers=auth(READ)).json()
+    assert st["mode"] == "dry-run" and st["policy"] == "rules" and st["slo"]["ttft_p95_s"] == 1.0
+    assert 'autonomic_mode{mode="dry-run"} 1' in httpx.get(base + "/metrics/config").text
+
+
+def test_kill_switch_endpoint(agent):
+    base, _ = agent
+    assert httpx.post(base + "/autonomic/mode", json={"mode": "off"}, headers=auth(READ)).status_code == 403
+    assert httpx.post(base + "/autonomic/mode", json={"mode": "bogus"}, headers=auth(CONTROL)).status_code == 422
+    r = httpx.post(base + "/autonomic/mode", json={"mode": "off"}, headers=auth(CONTROL))
+    assert r.status_code == 200 and r.json() == {"mode": "off", "previous": "dry-run"}
+    assert httpx.get(base + "/autonomic", headers=auth(READ)).json()["mode"] == "off"
+    httpx.post(base + "/autonomic/mode", json={"mode": "dry-run"}, headers=auth(CONTROL))

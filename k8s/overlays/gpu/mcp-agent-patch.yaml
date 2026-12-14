@@ -18,3 +18,10 @@
   value:
     name: EXECUTOR_LOAD_TIMEOUT_S
     value: "300"
+# The autonomic loop acts on the real engine (the base is dry-run). The test guards the index.
+- op: test
+  path: /spec/template/spec/containers/0/env/6/name
+  value: AUTONOMIC_MODE
+- op: replace
+  path: /spec/template/spec/containers/0/env/6/value
+  value: "on"

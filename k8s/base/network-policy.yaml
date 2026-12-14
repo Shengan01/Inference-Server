@@ -165,7 +165,8 @@ spec:
       ports:
         - protocol: TCP
           port: 9090
-    # MCP agent reloads the model and verifies it (8000), and reads GPU memory before a reload (8002)
+    # MCP agent reloads the model and verifies it (8000), reads GPU memory (8002) and the engine's own
+    # metrics for the autonomic loop (8003)
     - to:
         - podSelector:
             matchLabels:
@@ -175,6 +176,8 @@ spec:
           port: 8000
         - protocol: TCP
           port: 8002
+        - protocol: TCP
+          port: 8003
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -199,7 +202,7 @@ spec:
           port: 8002
         - protocol: TCP
           port: 8003
-    # MCP agent reloads the model, verifies it, reads GPU memory
+    # MCP agent reloads the model, verifies it, reads GPU memory and engine metrics
     - from:
         - podSelector:
             matchLabels:
@@ -209,6 +212,8 @@ spec:
           port: 8000
         - protocol: TCP
           port: 8002
+        - protocol: TCP
+          port: 8003
     # Inference through the Ingress only (it routes generate and readiness); not open to every namespace.
     # No policy allows gRPC (8001).
     - from:

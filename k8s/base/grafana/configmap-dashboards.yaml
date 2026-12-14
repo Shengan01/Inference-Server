@@ -116,12 +116,12 @@ data:
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "sum(rate(nv_inference_request_duration_us{model=\"finance-qwen\"}[3s])) / sum(rate(nv_inference_request_success{model=\"finance-qwen\"}[3s])) / 1000",
-              "legendFormat": "Avg Latency",
+              "expr": "histogram_quantile(0.95, sum by (le) (rate(vllm:time_to_first_token_seconds_bucket[30s]))) * 1000",
+              "legendFormat": "TTFT p95",
               "refId": "A"
             }
           ],
-          "title": "Request Latency",
+          "title": "Time to first token p95 (ms, vLLM)",
           "type": "timeseries"
         },
         {
@@ -432,12 +432,12 @@ data:
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "sum(nv_inference_pending_request_count{model=\"finance-qwen\"})",
+              "expr": "sum(vllm:num_requests_waiting)",
               "legendFormat": "Queue",
               "refId": "A"
             }
           ],
-          "title": "Queue Depth",
+          "title": "Requests waiting (vLLM)",
           "type": "stat"
         },
         {

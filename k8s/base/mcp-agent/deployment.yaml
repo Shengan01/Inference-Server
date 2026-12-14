@@ -44,6 +44,18 @@ spec:
             # vLLM engine arguments: the only file the agent changes (overlays mount the shared volume).
             - name: MODEL_JSON_PATH
               value: "/model_repository/finance-qwen/1/model.json"
+            # Autonomic loop: reads the engine's own metrics directly (no Prometheus in the loop).
+            - name: ENGINE_METRICS_URL
+              value: "http://triton-service:8003/metrics"
+            # dry-run here (decide and log only); the GPU overlay turns it on. "off" is the kill switch.
+            - name: AUTONOMIC_MODE
+              value: "dry-run"
+            - name: SLO_TTFT_P95_S
+              value: "1.0"
+            - name: SLO_TPOT_P95_S
+              value: "0.05"
+            - name: DECISION_LOG_PATH
+              value: /var/log/autonomic/decisions.jsonl
             - name: TRITON_ADMIN_KEY
               valueFrom:
                 secretKeyRef:
@@ -91,6 +103,12 @@ spec:
           volumeMounts:
             - name: config-volume
               mountPath: /model_repository/finance-qwen
+            # Decision log (JSON lines). Lost on pod restart; counters are also exported on /metrics/config.
+            - name: decision-log
+              mountPath: /var/log/autonomic
       volumes:
         - name: config-volume
           emptyDir: {}
+        - name: decision-log
+          emptyDir:
+            sizeLimit: 64Mi
