@@ -1,4 +1,5 @@
-"""Triton Python-based backend "vllm_obs": the stock vLLM backend plus vLLM's own engine metrics.
+"""Triton Python-based backend "vllm_obs": the stock vLLM backend plus vLLM's own engine metrics, and a
+faster shutdown poll (see await_shutdown).
 
 Triton 24.06's vLLM backend (vLLM 0.4.3) reports no engine metrics, and Triton's own request duration
 does not cover generation for this decoupled model. vLLM does keep its metrics (time to first token,
@@ -39,7 +40,28 @@ def _serve_metrics(logger):
     logger.log_error(f"[vllm_obs] could not serve engine metrics on :{METRICS_PORT}: {last}")
 
 
+SHUTDOWN_POLL_S = float(os.getenv("VLLM_SHUTDOWN_POLL_S", "0.1"))
+
+
 class TritonPythonModel(_stock.TritonPythonModel):
     def initialize(self, args):
         super().initialize(args)
         threading.Thread(target=_serve_metrics, args=(self.logger,), daemon=True).start()
+
+    async def await_shutdown(self):
+        """Same as the stock 24.06 coroutine, but it polls every SHUTDOWN_POLL_S instead of every 5 s.
+
+        The stock version sleeps 5 s between checks of the shutdown flag (and of ongoing requests), so
+        every unload waited up to 5 s doing nothing: measured unload took ~6.6 s of a ~14 s reload.
+        Ongoing requests are still drained before the engine's tasks are cancelled.
+        """
+        import asyncio
+
+        while self._shutdown_event.is_set() is False:
+            await asyncio.sleep(SHUTDOWN_POLL_S)
+        while self.ongoing_request_count > 0:
+            await asyncio.sleep(SHUTDOWN_POLL_S)
+        for task in asyncio.all_tasks(loop=self._loop):
+            if task is not asyncio.current_task():
+                task.cancel()
+        self.logger.log_info("[vllm_obs] Shutdown complete")
