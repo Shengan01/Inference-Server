@@ -1,5 +1,5 @@
-# vLLM engine arguments for the Triton vLLM backend (seeded into <model>/1/model.json once;
-# afterwards the MCP agent edits the file on the shared volume).
+# vLLM engine arguments for the Triton vLLM backend (and the CPU mock). Seeded into <model>/1/model.json
+# once; afterwards the autonomic agent owns the file on the shared volume (bounded, verified changes).
 apiVersion: v1
 kind: ConfigMap
 metadata:

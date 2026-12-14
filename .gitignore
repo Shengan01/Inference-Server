@@ -30,3 +30,8 @@ test-output.log
 
 # Model weights and files are not stored in the repository
 models/
+
+# Local engine harness (scripts/engine_up.sh) and agent test env
+.engine/
+.venv-agent/
+.pytest_cache/

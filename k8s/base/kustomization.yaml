@@ -21,6 +21,7 @@ resources:
   - alertmanager/deployment.yaml
   - alertmanager/service.yaml
   - triton/model-configmap.yaml
+  - triton/model-json-configmap.yaml
   - triton/service.yaml
   - mcp-agent/service.yaml
   - mcp-agent/deployment.yaml

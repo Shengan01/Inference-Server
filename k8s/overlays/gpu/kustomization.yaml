@@ -6,7 +6,6 @@ namespace: inference-monitoring
 resources:
   - ../../base
   - model-storage.yaml
-  - model-json-configmap.yaml
   - triton-deployment.yaml
 
 patches:
