@@ -1,297 +1,252 @@
 """
-MCP Agent Server - The Brain of the Autonomic Inference Cluster
+Autonomic agent for the Triton + vLLM engine: REST and MCP interface to a verified executor.
 
-This server exposes tools to an LLM for autonomous system management:
-1. get_health_status() - Query system health from Prometheus
-2. reconfigure_server() - Modify Triton config and trigger hot reload
+Every change of the engine goes through autonomic.executor.Executor: predict memory, unload, write
+model.json, load, verify with a real generate request, roll back to the last known good config on any
+failure. A change is reported as successful only after the verification request succeeded.
 
-Uses FastMCP for the Model Context Protocol implementation.
+Authentication (auth.TokenAuth): GET /health and GET /metrics/config are open; GET /status and
+GET /config need the read or control token; everything else, including the MCP endpoint /mcp, needs
+the control token.
 """
 
-import os
 import logging
+import os
 from contextlib import asynccontextmanager
+from dataclasses import asdict
+from typing import Optional
 
 import uvicorn
 from fastapi import FastAPI
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from fastapi.responses import JSONResponse, PlainTextResponse
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
+from pydantic import BaseModel
 
+from auth import TokenAuth
+from autonomic.config import EngineConfig, ModelJsonStore
+from autonomic.executor import ApplyResult, Executor, ExecutorSettings
+from autonomic.triton import TritonClient
 from tools.health import get_health_status
-from tools.reconfigure import reconfigure_server_dynamic
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
-# Environment configuration
-PROMETHEUS_URL = os.getenv("PROMETHEUS_URL", "http://prometheus:9090")
-TRITON_URL = os.getenv("TRITON_URL", "http://triton_server:8000")
+PROMETHEUS_URL = os.getenv("PROMETHEUS_URL", "http://prometheus-service:9090")
+TRITON_URL = os.getenv("TRITON_URL", "http://triton-service:8000")
+TRITON_METRICS_URL = os.getenv("TRITON_METRICS_URL", "http://triton-service:8002/metrics")
 MODEL_NAME = os.getenv("MODEL_NAME", "finance-qwen")
-CONFIG_PATH = os.getenv("CONFIG_PATH", "/model_repository/finance-qwen/config.pbtxt")
+MODEL_JSON_PATH = os.getenv("MODEL_JSON_PATH", f"/model_repository/{MODEL_NAME}/1/model.json")
 
-# Host headers the MCP endpoint accepts (DNS rebinding protection). "name:*" matches any port.
+# Named strategies change only max_num_seqs; gpu_memory_utilization is changed only on explicit request.
+STRATEGIES = {"latency_optimized": 8, "balanced": 64, "aggressive": 512}
+
 MCP_ALLOWED_HOSTS = os.getenv(
     "MCP_ALLOWED_HOSTS",
     "localhost,localhost:*,127.0.0.1:*,mcp-agent-service:*,"
-    "mcp-agent-service.inference-monitoring.svc.cluster.local:*,"
-    "inference.local,inference.local:*",
+    "mcp-agent-service.inference-monitoring.svc.cluster.local:*,inference.local,inference.local:*",
 ).split(",")
 
-# Initialize FastMCP server
-mcp = FastMCP(
-    name="Autonomic SRE Agent",
-    transport_security=TransportSecuritySettings(
-        enable_dns_rebinding_protection=True,
-        allowed_hosts=MCP_ALLOWED_HOSTS,
-    ),
-)
+triton = TritonClient(TRITON_URL, MODEL_NAME, admin_key=os.getenv("TRITON_ADMIN_KEY") or None,
+                      infer_key=os.getenv("TRITON_INFER_KEY") or None, metrics_url=TRITON_METRICS_URL)
+store = ModelJsonStore(MODEL_JSON_PATH)
+executor = Executor(triton, store, ExecutorSettings.from_env())
+
+
+def _engine_config() -> dict:
+    out = {"model_json": None, "last_known_good": None, "error": None}
+    try:
+        out["model_json"] = asdict(EngineConfig.from_doc(store.read()))
+    except Exception as e:  # noqa: BLE001
+        out["error"] = f"cannot read {MODEL_JSON_PATH}: {e}"
+    lkg = store.read_lkg()
+    out["last_known_good"] = asdict(EngineConfig.from_doc(lkg)) if lkg else None
+    return out
+
+
+async def _set_config(max_num_seqs: Optional[int], gpu_memory_utilization: Optional[float], reason: str) -> ApplyResult:
+    try:
+        current = EngineConfig.from_doc(store.read())
+    except Exception as e:  # noqa: BLE001
+        return ApplyResult(False, "read", f"cannot read model.json: {e}", reason=reason)
+    cfg = EngineConfig(
+        int(max_num_seqs) if max_num_seqs is not None else current.max_num_seqs,
+        float(gpu_memory_utilization) if gpu_memory_utilization is not None else current.gpu_memory_utilization,
+    )
+    return await executor.apply(cfg, reason=reason)
+
 
 # ============================================
-# MCP TOOLS
+# MCP
 # ============================================
+
+mcp = FastMCP(
+    name="Autonomic Inference Agent",
+    transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=True, allowed_hosts=MCP_ALLOWED_HOSTS),
+)
+
+_CHANGE_NOTE = (
+    "The change is applied by unloading the model, writing the vLLM engine arguments (model.json), loading it "
+    "and sending a real generate request. The model serves nothing during the reload (measured about 12-14 s "
+    "for Qwen2-0.5B on an RTX 4080 SUPER). If loading or the verification request fails, the last known good "
+    "configuration is restored and verified, and success is false. The change is refused without unloading "
+    "anything if the predicted GPU memory does not fit or GPU memory data is missing. One change runs at a time."
+)
+
 
 @mcp.tool(
     name="get_health_status",
-    description="""
-    Query the current health status of the inference cluster.
-    
-    Returns a JSON object with:
-    - status: "HEALTHY", "WARNING", or "CRITICAL"
-    - avg_latency_ms: Average request latency in milliseconds
-    - gpu_utilization: GPU usage percentage (0-100)
-    - queue_depth: Number of requests waiting in queue
-    - throughput_rps: Requests processed per second
-    
-    Use this tool to monitor system performance and detect issues.
-    """
+    description=(
+        "Current health from the engine's own metrics (vLLM, via Prometheus) and Triton model readiness. Returns: "
+        "status (HEALTHY, WARNING, CRITICAL or UNKNOWN; UNKNOWN when data is missing), model_ready, ttft_p95_s "
+        "(time to first token, seconds, p95 over the window), tpot_p95_s (time per output token, seconds, p95), "
+        "requests_running, requests_waiting, kv_cache_usage (0-1), request_rate_rps, gpu_memory_used_fraction, "
+        "slo (the latency targets the status is judged against) and missing (names of signals without data, "
+        "reported as null). Read-only."
+    ),
 )
 async def tool_get_health_status() -> dict:
-    """Get the current health status of the inference cluster."""
-    logger.info("MCP Tool called: get_health_status")
-    try:
-        result = await get_health_status(PROMETHEUS_URL, MODEL_NAME)
-        logger.info(f"Health status: {result}")
-        return result
-    except Exception as e:
-        logger.error(f"Error getting health status: {e}")
-        return {
-            "status": "ERROR",
-            "error": str(e),
-            "avg_latency_ms": -1,
-            "gpu_utilization": -1,
-            "queue_depth": -1,
-            "throughput_rps": -1
-        }
+    return await get_health_status(PROMETHEUS_URL, triton)
+
+
+@mcp.tool(
+    name="get_engine_config",
+    description=(
+        "The vLLM engine configuration: model_json (max_num_seqs and gpu_memory_utilization in model.json, the "
+        "file the engine is loaded from) and last_known_good (the last configuration verified with a generate "
+        "request). Read-only."
+    ),
+)
+async def tool_get_engine_config() -> dict:
+    return _engine_config()
 
 
 @mcp.tool(
     name="reconfigure_server",
-    description="""
-    Reconfigure the Triton inference server with a new strategy.
-    
-    Available strategies:
-    - "aggressive": Optimize for high throughput under heavy load
-      - Sets max_queue_delay to 50ms
-      - Sets preferred_batch_size to [16, 32, 64]
-      - Best when latency is spiking due to request volume
-      
-    - "latency_optimized": Optimize for low latency
-      - Sets max_queue_delay to 1ms
-      - Sets preferred_batch_size to [1, 2, 4]
-      - Best for normal load or when fast response is critical
-      
-    - "balanced": Middle-ground configuration
-      - Sets max_queue_delay to 10ms
-      - Sets preferred_batch_size to [4, 8, 16]
-      - Good default for variable workloads
-    
-    The server will hot-reload the configuration (takes ~2-5 seconds).
-    
-    Args:
-        strategy: One of "aggressive", "latency_optimized", or "balanced"
-    
-    Returns success/failure status and details of changes made.
-    """
+    description=(
+        "Set vLLM's max_num_seqs (the maximum number of sequences processed concurrently; more requests wait in "
+        "vLLM's queue) to a named value: latency_optimized = 8, balanced = 64, aggressive = 512. "
+        "gpu_memory_utilization is not changed. " + _CHANGE_NOTE
+    ),
 )
 async def tool_reconfigure_server(strategy: str) -> dict:
-    """Reconfigure the Triton inference server with a named strategy."""
-    logger.info(f"MCP Tool called: reconfigure_server(strategy={strategy})")
-    strategy_map = {
-        # GPU memory share of the "aggressive" strategy; the GPU profile lowers it so that the reload
-        # safety check (GPU memory < 80%) still passes after the reconfiguration.
-        "aggressive": (512, float(os.getenv("AGGRESSIVE_GPU_MEMORY", "0.8"))),
-        "latency_optimized": (8, 0.4),
-        "balanced": (64, 0.6),
-    }
-    if strategy not in strategy_map:
-        return {
-            "success": False,
-            "error": f"Unknown strategy: {strategy}. Available: {list(strategy_map.keys())}"
-        }
-    target_seqs, gpu_memory = strategy_map[strategy]
-    try:
-        result = await reconfigure_server_dynamic(
-            target_seqs=target_seqs,
-            config_path=CONFIG_PATH,
-            triton_url=TRITON_URL,
-            model_name=MODEL_NAME,
-            gpu_memory=gpu_memory,
-        )
-        result["strategy"] = strategy
-        logger.info(f"Reconfigure result: {result}")
-        return result
-    except Exception as e:
-        logger.error(f"Error reconfiguring server: {e}")
-        return {"success": False, "error": str(e)}
+    if strategy not in STRATEGIES:
+        return {"success": False, "stage": "validate", "message": f"unknown strategy {strategy!r}; use {list(STRATEGIES)}"}
+    res = await _set_config(STRATEGIES[strategy], None, reason=f"mcp:reconfigure_server:{strategy}")
+    return {**res.to_dict(), "strategy": strategy}
+
+
+@mcp.tool(
+    name="set_engine_config",
+    description=(
+        "Set vLLM engine arguments explicitly. max_num_seqs: integer 1-1024 (concurrent sequences). "
+        "gpu_memory_utilization: optional, 0.10-0.90 (fraction of total GPU memory the engine may use for weights, "
+        "activations and KV cache); omitted keeps the current value. Out-of-range values are rejected. " + _CHANGE_NOTE
+    ),
+)
+async def tool_set_engine_config(max_num_seqs: int, gpu_memory_utilization: Optional[float] = None) -> dict:
+    return (await _set_config(max_num_seqs, gpu_memory_utilization, reason="mcp:set_engine_config")).to_dict()
 
 
 @mcp.resource("config://current")
-async def get_current_config() -> str:
-    """Return the current Triton configuration."""
-    try:
-        with open(CONFIG_PATH, 'r') as f:
-            return f.read()
-    except Exception as e:
-        return f"Error reading config: {e}"
+async def resource_current_config() -> str:
+    import json
+
+    return json.dumps(_engine_config())
 
 
-@mcp.resource("metrics://summary")
-async def get_metrics_summary() -> str:
-    """Return a summary of recent metrics."""
-    result = await get_health_status(PROMETHEUS_URL, MODEL_NAME)
-    return f"""
-Current System Status: {result.get('status', 'UNKNOWN')}
-Average Latency: {result.get('avg_latency_ms', 'N/A')} ms
-GPU Utilization: {result.get('gpu_utilization', 'N/A')}%
-Queue Depth: {result.get('queue_depth', 'N/A')}
-Throughput: {result.get('throughput_rps', 'N/A')} req/s
-"""
+# ============================================
+# REST
+# ============================================
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
-    """Lifecycle manager for the FastAPI app."""
-    logger.info("Starting MCP Agent Server...")
-    logger.info(f"Prometheus URL: {PROMETHEUS_URL}")
-    logger.info(f"Triton URL: {TRITON_URL}")
-    logger.info(f"Model Name: {MODEL_NAME}")
-    # A mounted sub-app does not get lifespan events, so the MCP session manager is started here.
-    async with mcp.session_manager.run():
+async def lifespan(_: FastAPI):
+    logger.info(f"Triton {TRITON_URL}, model {MODEL_NAME}, model.json {MODEL_JSON_PATH}, Prometheus {PROMETHEUS_URL}")
+    if not os.getenv("AGENT_CONTROL_TOKEN"):
+        logger.warning("AGENT_CONTROL_TOKEN not set: control endpoints and MCP refuse every request")
+    if await executor.bootstrap():
+        logger.info("running engine config verified and recorded as last known good")
+    else:
+        logger.warning("running engine not verified at start; last known good unchanged")
+    async with mcp.session_manager.run():  # a mounted sub-app does not get lifespan events
         yield
-    logger.info("Shutting down MCP Agent Server...")
-
-# Create standard FastAPI app
-app = FastAPI(title="MCP Agent Health", lifespan=lifespan)
-
-@app.get("/health")
-async def health_check():
-    """Health check endpoint for Docker."""
-    return JSONResponse({"status": "healthy", "service": "mcp_agent"})
 
 
-@app.get("/status")
-async def get_status():
-    """Get current system status (convenience endpoint)."""
-    result = await get_health_status(PROMETHEUS_URL, MODEL_NAME)
-    return JSONResponse(result)
+api = FastAPI(title="Autonomic Inference Agent", lifespan=lifespan)
 
 
-class ReconfigureRequest(BaseModel):
+def _http(res: ApplyResult) -> JSONResponse:
+    if res.success:
+        code = 200
+    elif res.stage == "validate":
+        code = 422
+    elif not res.rolled_back and res.stage in ("read", "memory_check", "unload"):
+        code = 409  # refused or aborted before anything was changed
+    else:
+        code = 502  # the engine failed; see rolled_back / rollback_ok
+    return JSONResponse(res.to_dict(), status_code=code)
+
+
+@api.get("/health")
+async def health():
+    return {"status": "healthy", "service": "mcp_agent"}
+
+
+@api.get("/status")
+async def status():
+    return await get_health_status(PROMETHEUS_URL, triton)
+
+
+@api.get("/config")
+async def config():
+    return _engine_config()
+
+
+class StrategyRequest(BaseModel):
     strategy: str
 
-@app.post("/reconfigure")
-async def reconfigure_http(req: ReconfigureRequest):
-    """HTTP endpoint to trigger reconfiguration (for demo)."""
-    return await tool_reconfigure_server(req.strategy)
+
+@api.post("/reconfigure")
+async def reconfigure(req: StrategyRequest):
+    if req.strategy not in STRATEGIES:
+        return JSONResponse({"success": False, "stage": "validate",
+                             "message": f"unknown strategy {req.strategy!r}; use {list(STRATEGIES)}"}, status_code=422)
+    return _http(await _set_config(STRATEGIES[req.strategy], None, reason=f"rest:reconfigure:{req.strategy}"))
 
 
-@app.get("/metrics/config")
-async def get_config_metrics():
-    """Expose current configuration as Prometheus-style metrics for Grafana."""
-    try:
-        with open(CONFIG_PATH, 'r') as f:
-            content = f.read()
-            import re
-            
-            # Extract max_num_seqs
-            match_seqs = re.search(r'key:\s*"max_num_seqs"\s*value:\s*\{\s*string_value:\s*"(\d+)"', content)
-            max_num_seqs = int(match_seqs.group(1)) if match_seqs else -1
-            
-            # Extract gpu_memory_utilization
-            match_gpu = re.search(r'key:\s*"gpu_memory_utilization"\s*value:\s*\{\s*string_value:\s*"([0-9.]+)"', content)
-            gpu_memory = float(match_gpu.group(1)) if match_gpu else -1
-            
-            # Return as Prometheus text format
-            metrics = f"""# HELP triton_config_max_num_seqs Current max_num_seqs configuration
-# TYPE triton_config_max_num_seqs gauge
-triton_config_max_num_seqs {max_num_seqs}
-# HELP triton_config_gpu_memory Current gpu_memory_utilization configuration
-# TYPE triton_config_gpu_memory gauge
-triton_config_gpu_memory {gpu_memory}
-"""
-            from fastapi.responses import PlainTextResponse
-            return PlainTextResponse(metrics, media_type="text/plain")
-    except Exception as e:
-        return PlainTextResponse(f"# Error: {e}", media_type="text/plain")
-
-
-@app.get("/config/batch-size")
-async def get_batch_config():
-    """Get the current max_num_seqs from the config file."""
-    try:
-        with open(CONFIG_PATH, 'r') as f:
-            content = f.read()
-            # Simple regex to extract max_num_seqs
-            import re
-            match = re.search(r'key:\s*"max_num_seqs"\s*value:\s*\{\s*string_value:\s*"(\d+)"', content)
-            if match:
-                return {"max_num_seqs": int(match.group(1))}
-            return {"max_num_seqs": -1, "error": "Not found"}
-    except Exception as e:
-        return {"max_num_seqs": -1, "error": str(e)}
-
-
-class DynamicReconfigureRequest(BaseModel):
+class DynamicRequest(BaseModel):
     target_seqs: int
-    gpu_memory: float = None  # Optional: 0.3 to 0.9
+    gpu_memory: Optional[float] = None
 
 
-@app.post("/reconfigure/dynamic")
-async def reconfigure_dynamic_http(req: DynamicReconfigureRequest):
-    """HTTP endpoint to reconfigure with specific parameters."""
-    from tools.reconfigure import reconfigure_server_dynamic
-    
-    logger.info(f"Dynamic reconfigure called with target_seqs={req.target_seqs}, gpu_memory={req.gpu_memory}")
-    result = await reconfigure_server_dynamic(
-        target_seqs=req.target_seqs,
-        config_path=CONFIG_PATH,
-        triton_url=TRITON_URL,
-        model_name=MODEL_NAME,
-        gpu_memory=req.gpu_memory
+@api.post("/reconfigure/dynamic")
+async def reconfigure_dynamic(req: DynamicRequest):
+    return _http(await _set_config(req.target_seqs, req.gpu_memory, reason="rest:reconfigure/dynamic"))
+
+
+@api.get("/metrics/config")
+async def metrics_config():
+    """Engine config as Prometheus gauges, read from model.json (the file the engine is loaded from)."""
+    cfg = _engine_config()
+    running = cfg["model_json"] or {"max_num_seqs": -1, "gpu_memory_utilization": -1}
+    lkg = cfg["last_known_good"] or {"max_num_seqs": -1, "gpu_memory_utilization": -1}
+    return PlainTextResponse(
+        "# HELP triton_config_max_num_seqs max_num_seqs in model.json\n# TYPE triton_config_max_num_seqs gauge\n"
+        f"triton_config_max_num_seqs {running['max_num_seqs']}\n"
+        "# HELP triton_config_gpu_memory gpu_memory_utilization in model.json\n# TYPE triton_config_gpu_memory gauge\n"
+        f"triton_config_gpu_memory {running['gpu_memory_utilization']}\n"
+        "# HELP autonomic_lkg_max_num_seqs max_num_seqs of the last known good config\n"
+        "# TYPE autonomic_lkg_max_num_seqs gauge\n"
+        f"autonomic_lkg_max_num_seqs {lkg['max_num_seqs']}\n",
+        media_type="text/plain",
     )
-    logger.info(f"Dynamic reconfigure result: {result}")
-    return result
 
 
-# Mount the MCP server app (Starlette) at root: the streamable HTTP endpoint is /mcp
-# (through the Ingress, which strips its own /mcp prefix, that is /mcp/mcp).
-mcp_app = mcp.streamable_http_app()
-app.mount("/", mcp_app)
+# The MCP streamable HTTP endpoint is /mcp (through the Ingress, which strips its /mcp prefix: /mcp/mcp).
+api.mount("/", mcp.streamable_http_app())
+app = TokenAuth(api)
 
 
 if __name__ == "__main__":
-    # Run with both HTTP health checks and MCP streamable HTTP
-    logger.info("Starting MCP Agent on port 5000...")
-    uvicorn.run(
-        "server:app",
-        host="0.0.0.0",
-        port=5000,
-        reload=False,
-        log_level="info"
-    )
+    uvicorn.run("server:app", host="0.0.0.0", port=5000, reload=False, log_level="info")

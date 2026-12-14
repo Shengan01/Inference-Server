@@ -1,189 +1,72 @@
-"""
-Health Status Tool - Queries Prometheus for System Metrics
+"""Health from the engine's own signals (vLLM metrics via Prometheus) plus Triton model readiness.
 
-This tool provides real-time health information about the inference cluster
-by querying Prometheus metrics exposed by the Triton server.
+Triton's request duration does not cover generation for the decoupled vLLM model and Triton cannot see
+vLLM's queue, so neither is used here. Missing data is reported as missing (None, status UNKNOWN), never
+as healthy.
 """
 
 import logging
-from typing import Dict, Any
+import os
+from typing import Any, Dict, Optional
 
 import httpx
 
 logger = logging.getLogger(__name__)
 
-# Health thresholds (in milliseconds)
-LATENCY_WARNING_THRESHOLD = 30  # ms
-LATENCY_CRITICAL_THRESHOLD = 50  # ms
-GPU_WARNING_THRESHOLD = 80  # percent
-GPU_CRITICAL_THRESHOLD = 95  # percent
+# Latency SLO (p95 over WINDOW). Placeholders until calibrated in Phase 2.
+TTFT_SLO_S = float(os.getenv("SLO_TTFT_P95_S", "1.0"))
+TPOT_SLO_S = float(os.getenv("SLO_TPOT_P95_S", "0.05"))
+WINDOW = os.getenv("SIGNAL_WINDOW", "30s")
+
+QUERIES = {
+    "ttft_p95_s": f"histogram_quantile(0.95, sum by (le) (rate(vllm:time_to_first_token_seconds_bucket[{WINDOW}])))",
+    "tpot_p95_s": f"histogram_quantile(0.95, sum by (le) (rate(vllm:time_per_output_token_seconds_bucket[{WINDOW}])))",
+    "requests_running": "sum(vllm:num_requests_running)",
+    "requests_waiting": "sum(vllm:num_requests_waiting)",
+    "kv_cache_usage": "max(vllm:gpu_cache_usage_perc)",
+    "request_rate_rps": f"sum(rate(vllm:time_to_first_token_seconds_count[{WINDOW}]))",
+    "gpu_memory_used_fraction": "max(nv_gpu_memory_used_bytes / nv_gpu_memory_total_bytes)",
+}
 
 
-async def get_health_status(prometheus_url: str, model_name: str) -> Dict[str, Any]:
-    """
-    Query Prometheus for current health metrics and return a status summary.
-    
-    Args:
-        prometheus_url: Base URL of Prometheus server (e.g., http://prometheus:9090)
-        model_name: Name of the Triton model to monitor
-    
-    Returns:
-        Dictionary with health status and key metrics
-    """
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        # Query latency (rate over last 30 seconds)
-        avg_latency_ms = await _query_latency(client, prometheus_url, model_name)
-        
-        # Query GPU utilization
-        gpu_utilization = await _query_gpu_utilization(client, prometheus_url)
-        
-        # Query queue depth
-        queue_depth = await _query_queue_depth(client, prometheus_url, model_name)
-        
-        # Query throughput
-        throughput_rps = await _query_throughput(client, prometheus_url, model_name)
-    
-    # Determine overall status
-    status = _calculate_status(avg_latency_ms, gpu_utilization)
-    
-    return {
-        "status": status,
-        "avg_latency_ms": round(avg_latency_ms, 2) if avg_latency_ms >= 0 else -1,
-        "gpu_utilization": round(gpu_utilization, 2) if gpu_utilization >= 0 else -1,
-        "queue_depth": queue_depth,
-        "throughput_rps": round(throughput_rps, 2) if throughput_rps >= 0 else -1
-    }
-
-
-async def _query_latency(
-    client: httpx.AsyncClient, 
-    prometheus_url: str, 
-    model_name: str
-) -> float:
-    """Query average request latency in milliseconds."""
-    # Compute: rate of total duration / rate of request count = avg latency per request
-    # Use 15s window for faster response to load changes
-    query = f'rate(nv_inference_request_duration_us{{model="{model_name}"}}[15s]) / rate(nv_inference_request_success{{model="{model_name}"}}[15s])'
-    
+async def _query(client: httpx.AsyncClient, prometheus_url: str, expr: str) -> Optional[float]:
     try:
-        response = await client.get(
-            f"{prometheus_url}/api/v1/query",
-            params={"query": query}
-        )
-        response.raise_for_status()
-        data = response.json()
-        
-        if data["status"] == "success" and data["data"]["result"]:
-            # Convert microseconds to milliseconds
-            value_us = float(data["data"]["result"][0]["value"][1])
-            # Check for valid value (not NaN, not infinity, reasonable range)
-            if value_us > 0 and value_us < 60000000:  # Max 60 seconds
-                return value_us / 1000.0
-        
-        # If no recent requests, return 0 (idle)
-        return 0.0
-            
-    except Exception as e:
-        logger.warning(f"Error querying latency: {e}")
-    
-    return -1.0
+        r = await client.get(f"{prometheus_url}/api/v1/query", params={"query": expr})
+        r.raise_for_status()
+        result = r.json()["data"]["result"]
+        if not result:
+            return None
+        value = float(result[0]["value"][1])
+        return None if value != value or value in (float("inf"), float("-inf")) else value  # NaN/Inf: no data
+    except (httpx.HTTPError, KeyError, ValueError, IndexError) as e:
+        logger.warning(f"Prometheus query failed ({expr}): {e}")
+        return None
 
 
-async def _query_gpu_utilization(
-    client: httpx.AsyncClient, 
-    prometheus_url: str
-) -> float:
-    """Query GPU utilization percentage."""
-    query = 'nv_gpu_utilization'
-    
-    try:
-        response = await client.get(
-            f"{prometheus_url}/api/v1/query",
-            params={"query": query}
-        )
-        response.raise_for_status()
-        data = response.json()
-        
-        if data["status"] == "success" and data["data"]["result"]:
-            # GPU utilization is typically 0-1, convert to percentage
-            value = float(data["data"]["result"][0]["value"][1])
-            return value * 100 if value <= 1 else value
-            
-    except Exception as e:
-        logger.warning(f"Error querying GPU utilization: {e}")
-    
-    return -1.0
-
-
-async def _query_queue_depth(
-    client: httpx.AsyncClient, 
-    prometheus_url: str, 
-    model_name: str
-) -> int:
-    """Query current queue depth (pending requests)."""
-    query = f'nv_inference_pending_request_count{{model="{model_name}"}}'
-    
-    try:
-        response = await client.get(
-            f"{prometheus_url}/api/v1/query",
-            params={"query": query}
-        )
-        response.raise_for_status()
-        data = response.json()
-        
-        if data["status"] == "success" and data["data"]["result"]:
-            return int(float(data["data"]["result"][0]["value"][1]))
-            
-    except Exception as e:
-        logger.warning(f"Error querying queue depth: {e}")
-    
-    return -1
-
-
-async def _query_throughput(
-    client: httpx.AsyncClient, 
-    prometheus_url: str, 
-    model_name: str
-) -> float:
-    """Query requests per second throughput."""
-    # Use 15s window for faster response to load changes
-    query = f'rate(nv_inference_request_success{{model="{model_name}"}}[15s])'
-    
-    try:
-        response = await client.get(
-            f"{prometheus_url}/api/v1/query",
-            params={"query": query}
-        )
-        response.raise_for_status()
-        data = response.json()
-        
-        if data["status"] == "success" and data["data"]["result"]:
-            return float(data["data"]["result"][0]["value"][1])
-            
-    except Exception as e:
-        logger.warning(f"Error querying throughput: {e}")
-    
-    return -1.0
-
-
-def _calculate_status(avg_latency_ms: float, gpu_utilization: float) -> str:
-    """
-    Calculate overall health status based on metrics.
-    
-    Returns:
-        "HEALTHY", "WARNING", or "CRITICAL"
-    """
-    # Check for critical conditions
-    if avg_latency_ms >= LATENCY_CRITICAL_THRESHOLD:
+def classify(signals: Dict[str, Any], model_ready: Optional[bool]) -> str:
+    if model_ready is False:
         return "CRITICAL"
-    if gpu_utilization >= GPU_CRITICAL_THRESHOLD:
+    ttft, tpot = signals.get("ttft_p95_s"), signals.get("tpot_p95_s")
+    if ttft is None and tpot is None:
+        # No traffic in the window gives no latency data; with a ready model and an idle engine that is fine.
+        if model_ready and signals.get("requests_running") == 0 and signals.get("requests_waiting") == 0:
+            return "HEALTHY"
+        return "UNKNOWN"
+    if (ttft or 0) > 2 * TTFT_SLO_S or (tpot or 0) > 2 * TPOT_SLO_S:
         return "CRITICAL"
-    
-    # Check for warning conditions
-    if avg_latency_ms >= LATENCY_WARNING_THRESHOLD:
+    if (ttft or 0) > TTFT_SLO_S or (tpot or 0) > TPOT_SLO_S:
         return "WARNING"
-    if gpu_utilization >= GPU_WARNING_THRESHOLD:
-        return "WARNING"
-    
-    # All metrics are within acceptable ranges
     return "HEALTHY"
+
+
+async def get_health_status(prometheus_url: str, triton=None) -> Dict[str, Any]:
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        signals = {name: await _query(client, prometheus_url, expr) for name, expr in QUERIES.items()}
+    model_ready = await triton.model_ready() if triton is not None else None
+    return {
+        "status": classify(signals, model_ready),
+        "model_ready": model_ready,
+        **{k: (round(v, 4) if isinstance(v, float) else v) for k, v in signals.items()},
+        "slo": {"ttft_p95_s": TTFT_SLO_S, "tpot_p95_s": TPOT_SLO_S, "window": WINDOW},
+        "missing": [k for k, v in signals.items() if v is None],
+    }

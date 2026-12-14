@@ -1,227 +1,267 @@
 #!/usr/bin/env python3
 """
-Lightweight Mock Triton Inference Server with Prometheus Metrics
+Mock Triton + vLLM server for CPU-only environments (CI on kind, the cpu-demo overlay).
 
-Emulates Nvidia Triton Inference Server API and Prometheus metrics for:
-- Testing in resource-constrained Kubernetes environments (Minikube / Kind / K3s)
-- Running without physical NVIDIA GPU hardware
-- Simulating realistic latency spikes under load and recovery upon reconfiguration
+MOCK: every number it produces is simulated and every metric carries the label mock="true".
+Never present them as performance. What it is faithful to is the *behaviour* the agent depends on:
+
+- model lifecycle in explicit mode: load / unload, LOADING state, /v2/models/<m>/ready, repository index;
+- load reads the engine arguments from model.json (MODEL_JSON_PATH), exactly like the vLLM backend:
+  max_num_seqs caps concurrent sequences, gpu_memory_utilization sets the reported engine memory, and
+  invalid arguments make the load fail (HTTP 400) and leave no model loaded;
+- restricted APIs like --http-restricted-api: if MOCK_INFER_KEY / MOCK_ADMIN_KEY are set, generate and
+  infer need the header infer-key, model management needs admin-key (403 otherwise);
+- vLLM-style engine metrics on :8003 (and :8002): running / waiting requests, KV cache usage, TTFT and
+  time-per-output-token histograms, measured from the simulated queue (a semaphore of max_num_seqs).
 """
 
+import json
 import os
 import sys
-import time
-import json
-import random
 import threading
-from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
-# Bursts of 100+ simultaneous connections must not overflow the listen backlog.
-ThreadingHTTPServer.request_queue_size = 512
+ThreadingHTTPServer.request_queue_size = 512  # bursts of 100+ connections
 ThreadingHTTPServer.daemon_threads = True
 
-class SimulationState:
+MODEL = "finance-qwen"
+MODEL_JSON_PATH = os.getenv("MODEL_JSON_PATH", f"/model_repository/{MODEL}/1/model.json")
+INFER_KEY = os.getenv("MOCK_INFER_KEY", "")
+ADMIN_KEY = os.getenv("MOCK_ADMIN_KEY", "")
+LOAD_SECONDS = float(os.getenv("MOCK_LOAD_SECONDS", "1.0"))
+PREFILL_S = 0.005           # simulated prefill per request
+TOKEN_S = 0.002             # simulated decode time per token at batch size 1
+TOTAL_VRAM = 16 * 1024**3
+OTHER_VRAM = 1 * 1024**3    # simulated memory of other processes
+KV_BYTES_PER_TOKEN = 12288
+DEFAULT_DOC = {"model": f"/model_repository/{MODEL}/1", "dtype": "float16", "gpu_memory_utilization": 0.4,
+               "max_model_len": 1024, "max_num_seqs": 32}
+BUCKETS = (0.001, 0.005, 0.01, 0.02, 0.04, 0.06, 0.08, 0.1, 0.25, 0.5, 0.75, 1.0, 2.5, 5.0, 7.5, 10.0)
+
+
+def validate(doc):
+    """Return an error message if vLLM would refuse these engine arguments, else None."""
+    try:
+        seqs, util = int(doc["max_num_seqs"]), float(doc["gpu_memory_utilization"])
+    except (KeyError, TypeError, ValueError) as e:
+        return f"invalid engine arguments: {e}"
+    if seqs < 1:
+        return "max_num_seqs must be >= 1"
+    if not 0 < util <= 1:
+        return "gpu_memory_utilization must be in (0, 1]"
+    if doc.get("quantization") not in (None, "gptq", "gptq_marlin"):
+        return f"Cannot find the config file for {doc['quantization']}"
+    if OTHER_VRAM + util * TOTAL_VRAM > TOTAL_VRAM:
+        return "CUDA out of memory"
+    return None
+
+
+class Histogram:
+    def __init__(self):
+        self.counts = [0] * len(BUCKETS)
+        self.count, self.sum = 0, 0.0
+
+    def observe(self, v):
+        self.count += 1
+        self.sum += v
+        for i, b in enumerate(BUCKETS):
+            if v <= b:
+                self.counts[i] += 1
+
+    def render(self, name, labels):
+        lines = [f"# TYPE {name} histogram"]
+        for b, c in zip(BUCKETS, self.counts):
+            lines.append(f'{name}_bucket{{{labels},le="{b}"}} {c}')
+        lines += [f'{name}_bucket{{{labels},le="+Inf"}} {self.count}',
+                  f"{name}_sum{{{labels}}} {self.sum}", f"{name}_count{{{labels}}} {self.count}"]
+        return "\n".join(lines)
+
+
+class Engine:
+    """One loaded engine instance; a new one is created on every load (metrics restart, like vLLM)."""
+
+    def __init__(self, doc):
+        self.doc = doc
+        self.max_num_seqs = int(doc["max_num_seqs"])
+        self.util = float(doc["gpu_memory_utilization"])
+        self.slots = threading.Semaphore(self.max_num_seqs)
+        self.lock = threading.Lock()
+        self.running = self.waiting = self.kv_tokens = 0
+        self.ttft, self.tpot = Histogram(), Histogram()
+        self.kv_capacity_tokens = max(1, int((self.util * TOTAL_VRAM - 1.5 * 1024**3) / KV_BYTES_PER_TOKEN))
+
+    def generate(self, max_tokens):
+        t0 = time.monotonic()
+        with self.lock:
+            self.waiting += 1
+        self.slots.acquire()
+        try:
+            with self.lock:
+                self.waiting -= 1
+                self.running += 1
+                self.kv_tokens += max_tokens
+                batch = self.running
+            time.sleep(PREFILL_S)
+            self.ttft.observe(time.monotonic() - t0)
+            per_token = TOKEN_S * (1 + batch / 64)  # bigger batches: slower tokens
+            time.sleep(per_token * max_tokens)
+            for _ in range(max_tokens):
+                self.tpot.observe(per_token)
+        finally:
+            with self.lock:
+                self.running -= 1
+                self.kv_tokens -= max_tokens
+            self.slots.release()
+        return time.monotonic() - t0
+
+
+class Server:
     def __init__(self):
         self.lock = threading.Lock()
-        self.max_num_seqs = 32  # Default conservative batch size
-        self.gpu_memory_util = 0.5
-        self.total_requests = 100
-        self.failed_requests = 0
-        self.total_duration_us = 500000.0
-        self.total_queue_us = 50000.0
-        self.active_requests = 0
-        self.last_request_time = time.time()
+        self.engine = None
+        self.state = "UNAVAILABLE"
+        self.success = self.failure = 0
+        self.duration_us = 0.0
 
-    def record_request(self):
+    def load(self):
         with self.lock:
-            self.active_requests += 1
-            current_active = self.active_requests
-
-        # Concurrency vs capacity determines latency:
-        # If active requests exceed max_num_seqs, queuing occurs!
-        load_ratio = current_active / max(1.0, float(self.max_num_seqs))
-        if load_ratio <= 1.0:
-            # Optimal processing
-            latency_ms = 12.0 + (load_ratio * 10.0) + random.uniform(-2.0, 3.0)
-            queue_ms = 1.0 + (load_ratio * 3.0)
-        else:
-            # Overloaded - queuing delay accumulates
-            excess = load_ratio - 1.0
-            latency_ms = 25.0 + (excess * 65.0) + random.uniform(-3.0, 5.0)
-            queue_ms = 10.0 + (excess * 40.0)
-
-        latency_ms = max(5.0, latency_ms)
-        queue_ms = max(0.5, queue_ms)
-
-        # Small processing delay
-        time.sleep(min(0.04, latency_ms / 1000.0))
-
+            if self.state == "LOADING":
+                return 409, "already loading"
+            self.engine, self.state = None, "LOADING"
+        time.sleep(LOAD_SECONDS)
+        try:
+            with open(MODEL_JSON_PATH) as f:
+                doc = json.load(f)
+        except FileNotFoundError:
+            doc = dict(DEFAULT_DOC)
+        except ValueError as e:
+            doc, err = None, f"model.json is not valid JSON: {e}"
+        err = validate(doc) if doc is not None else err
         with self.lock:
-            self.total_requests += 1
-            self.total_duration_us += (latency_ms * 1000.0)
-            self.total_queue_us += (queue_ms * 1000.0)
-            self.active_requests = max(0, self.active_requests - 1)
+            if err:
+                self.state = "UNAVAILABLE"
+                print(f"[MOCK] load failed: {err}", flush=True)
+                return 400, f"failed to load '{MODEL}': {err}"
+            self.engine, self.state = Engine(doc), "READY"
+        print(f"[MOCK] loaded max_num_seqs={doc['max_num_seqs']} gpu_memory_utilization={doc['gpu_memory_utilization']}",
+              flush=True)
+        return 200, ""
 
-        return latency_ms
-
-    def reconfigure(self, max_num_seqs, gpu_mem=None):
+    def unload(self):
         with self.lock:
-            self.max_num_seqs = max_num_seqs
-            if gpu_mem:
-                self.gpu_memory_util = gpu_mem
-            print(f"[RECONFIGURE] Applied max_num_seqs={self.max_num_seqs}, gpu_memory={self.gpu_memory_util}")
+            self.engine, self.state = None, "UNAVAILABLE"
+        print("[MOCK] unloaded", flush=True)
+        return 200, ""
 
-    def get_metrics(self):
-        with self.lock:
-            load_factor = min(1.0, (self.active_requests + 1) / max(1, self.max_num_seqs))
-            # Real Triton reports nv_gpu_utilization as a fraction in [0.0, 1.0]
-            gpu_util = round((20 + (load_factor * 75)) / 100.0, 3)
-            total_vram = 16384 * 1024 * 1024  # 16 GB in bytes
-            used_vram = int(total_vram * min(0.95, self.gpu_memory_util + (load_factor * 0.15)))
+    def metrics(self):
+        e = self.engine
+        m = 'model="finance-qwen",version="1",mock="true"'
+        g = 'gpu_uuid="GPU-mock",mock="true"'
+        v = 'model_name="/model_repository/finance-qwen/1",mock="true"'
+        used = OTHER_VRAM + (int(e.util * TOTAL_VRAM) if e else 0)
+        lines = [
+            f"nv_inference_request_success{{{m}}} {self.success}",
+            f"nv_inference_request_failure{{{m}}} {self.failure}",
+            f"nv_inference_request_duration_us{{{m}}} {int(self.duration_us)}",
+            f"nv_inference_pending_request_count{{{m}}} 0",
+            f"nv_gpu_utilization{{{g}}} {0.9 if e and e.running else 0.0}",
+            f"nv_gpu_memory_used_bytes{{{g}}} {used}",
+            f"nv_gpu_memory_total_bytes{{{g}}} {TOTAL_VRAM}",
+        ]
+        if e:
+            with e.lock:
+                lines += [
+                    f"vllm:num_requests_running{{{v}}} {e.running}",
+                    f"vllm:num_requests_waiting{{{v}}} {e.waiting}",
+                    f"vllm:gpu_cache_usage_perc{{{v}}} {min(1.0, e.kv_tokens / e.kv_capacity_tokens):.6f}",
+                    e.ttft.render("vllm:time_to_first_token_seconds", v),
+                    e.tpot.render("vllm:time_per_output_token_seconds", v),
+                ]
+        return "\n".join(lines) + "\n"
 
-            metrics_text = f"""# HELP nv_inference_request_success Number of successful inference requests
-# TYPE nv_inference_request_success counter
-nv_inference_request_success{{model="finance-qwen",version="1"}} {self.total_requests}
 
-# HELP nv_inference_request_failure Number of failed inference requests
-# TYPE nv_inference_request_failure counter
-nv_inference_request_failure{{model="finance-qwen",version="1"}} {self.failed_requests}
+server = Server()
 
-# HELP nv_inference_request_duration_us Cumulative inference duration in microseconds
-# TYPE nv_inference_request_duration_us counter
-nv_inference_request_duration_us{{model="finance-qwen",version="1"}} {int(self.total_duration_us)}
 
-# HELP nv_inference_pending_request_count Instantaneous number of pending requests
-# TYPE nv_inference_pending_request_count gauge
-nv_inference_pending_request_count{{model="finance-qwen",version="1"}} {self.active_requests}
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        if "metrics" not in str(args[0]):
+            sys.stdout.write(f"[{time.strftime('%H:%M:%S')}] {args[0]} {args[1]}\n")
 
-# HELP nv_inference_queue_duration_us Cumulative queue wait duration in microseconds
-# TYPE nv_inference_queue_duration_us counter
-nv_inference_queue_duration_us{{model="finance-qwen",version="1"}} {int(self.total_queue_us)}
+    def _reply(self, code, body=None, ctype="application/json"):
+        data = body if isinstance(body, bytes) else json.dumps(body if body is not None else {}).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
-# HELP nv_gpu_utilization GPU utilization rate [0.0 - 1.0]
-# TYPE nv_gpu_utilization gauge
-nv_gpu_utilization{{gpu_uuid="GPU-mock-4080-k8s"}} {gpu_util}
+    def _allowed(self, header, key):
+        if key and self.headers.get(header) != key:
+            self._reply(403, {"error": "This API is restricted, expecting header '" + header + "'"})
+            return False
+        return True
 
-# HELP nv_gpu_memory_used_bytes GPU Memory Used in Bytes
-# TYPE nv_gpu_memory_used_bytes gauge
-nv_gpu_memory_used_bytes{{gpu_uuid="GPU-mock-4080-k8s"}} {used_vram}
-
-# HELP nv_gpu_memory_total_bytes GPU Memory Total in Bytes
-# TYPE nv_gpu_memory_total_bytes gauge
-nv_gpu_memory_total_bytes{{gpu_uuid="GPU-mock-4080-k8s"}} {total_vram}
-"""
-            return metrics_text
-
-state = SimulationState()
-
-class MockTritonHandler(BaseHTTPRequestHandler):
-    def log_message(self, format, *args):
-        # Concise logging
-        if "metrics" not in args[0]:
-            sys.stdout.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {args[0]} {args[1]}\n")
+    def _body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            return json.loads(self.rfile.read(n) or b"{}")
+        except ValueError:
+            return {}
 
     def do_GET(self):
-        parsed = urlparse(self.path)
-        path = parsed.path
-
-        if path in ("/v2/health/ready", "/v2/health/live"):
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(b'{"status": "ready"}')
-
+        path = urlparse(self.path).path
+        if path in ("/v2/health/live", "/v2/health/ready"):
+            self._reply(200, {})
+        elif path == f"/v2/models/{MODEL}/ready":
+            self._reply(200 if server.state == "READY" else 400, {})
         elif path == "/metrics":
-            metrics = state.get_metrics()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-            self.end_headers()
-            self.wfile.write(metrics.encode("utf-8"))
-
-        elif path.startswith("/v2/models/finance-qwen"):
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            resp = {
-                "name": "finance-qwen",
-                "versions": ["1"],
-                "platform": "vllm",
-                "state": "READY"
-            }
-            self.wfile.write(json.dumps(resp).encode("utf-8"))
+            self._reply(200, server.metrics().encode(), "text/plain; version=0.0.4")
         else:
-            self.send_response(404)
-            self.end_headers()
+            self._reply(404, {"error": "not found"})
 
     def do_POST(self):
-        parsed = urlparse(self.path)
-        path = parsed.path
-
-        if path.startswith("/v2/models/finance-qwen"):
-            # Inference endpoint
-            latency = state.record_request()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            resp = {
-                "model_name": "finance-qwen",
-                "model_version": "1",
-                "outputs": [
-                    {
-                        "name": "text_output",
-                        "data": ["Simulated financial market analysis response."]
-                    }
-                ],
-                "mock_latency_ms": round(latency, 2)
-            }
-            self.wfile.write(json.dumps(resp).encode("utf-8"))
-
-        elif path == "/_mock/reset":
-            # Test helper: back to the conservative default batch capacity
-            state.reconfigure(32)
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(b'{"status": "reset", "max_num_seqs": 32}')
-
-        elif "/load" in path or "/unload" in path:
-            # Hot reload endpoint
-            try:
-                config_path = "/model_repository/finance-qwen/config.pbtxt"
-                if os.path.exists(config_path):
-                    with open(config_path, "r") as f:
-                        content = f.read()
-                        import re
-                        match = re.search(r'key:\s*"max_num_seqs"\s*value:\s*\{\s*string_value:\s*"(\d+)"', content)
-                        if match:
-                            state.reconfigure(int(match.group(1)))
-                else:
-                    state.reconfigure(512)
-            except Exception:
-                state.reconfigure(512)
-
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(b'{"status": "reloaded"}')
-
+        path = urlparse(self.path).path
+        if path == "/v2/repository/index":
+            if self._allowed("admin-key", ADMIN_KEY):
+                self._reply(200, [{"name": MODEL, "version": "1", "state": server.state}])
+        elif path in (f"/v2/repository/models/{MODEL}/load", f"/v2/repository/models/{MODEL}/unload"):
+            if self._allowed("admin-key", ADMIN_KEY):
+                code, msg = server.load() if path.endswith("/load") else server.unload()
+                self._reply(code, {"error": msg} if msg else {})
+        elif path in (f"/v2/models/{MODEL}/generate", f"/v2/models/{MODEL}/infer"):
+            if not self._allowed("infer-key", INFER_KEY):
+                return
+            body = self._body()
+            engine = server.engine
+            if engine is None:
+                server.failure += 1
+                self._reply(404 if server.state != "LOADING" else 503, {"error": f"model '{MODEL}' is not ready"})
+                return
+            max_tokens = int((body.get("parameters") or {}).get("max_tokens", 16))
+            seconds = engine.generate(max(1, min(max_tokens, 1024)))
+            server.success += 1
+            server.duration_us += 1000  # like real Triton: duration does not cover generation
+            out = "MOCK output."
+            if path.endswith("/generate"):
+                self._reply(200, {"model_name": MODEL, "text_output": out, "mock_seconds": round(seconds, 4)})
+            else:
+                self._reply(200, {"model_name": MODEL, "outputs": [{"name": "text_output", "data": [out]}]})
         else:
-            self.send_response(200)
-            self.end_headers()
+            self._reply(404, {"error": "not found"})
 
-def run(port=8000):
-    server_address = ('0.0.0.0', port)
-    httpd = ThreadingHTTPServer(server_address, MockTritonHandler)
-    print(f"Mock Triton Server (Threading) running on port {port}...")
-    httpd.serve_forever()
+
+def serve(port):
+    ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
+
 
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8000
-    if port == 8000:
-        def run_metrics_listener():
-            metrics_server = ThreadingHTTPServer(('0.0.0.0', 8002), MockTritonHandler)
-            metrics_server.serve_forever()
-        t = threading.Thread(target=run_metrics_listener, daemon=True)
-        t.start()
-    run(port)
+    extra_ports = [int(x) for x in os.getenv("MOCK_METRICS_PORTS", "8002,8003").split(",") if x]
+    for extra in extra_ports:  # Triton metrics port and the vllm_obs engine-metrics port
+        threading.Thread(target=serve, args=(extra,), daemon=True).start()
+    threading.Thread(target=server.load, daemon=True).start()  # --load-model at start
+    print(f"MOCK Triton on :{port} (metrics :8002, engine metrics :8003), model.json={MODEL_JSON_PATH}", flush=True)
+    serve(port)
