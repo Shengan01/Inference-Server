@@ -14,7 +14,7 @@ import os
 import random
 import time
 from collections import Counter
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import httpx
@@ -158,10 +158,6 @@ def summarize(records: Sequence[Record], slo: RequestSLO, window_s: float = 30) 
                                    "tpot_p95_s": pct([r.tpot_s for r in rs if r.ok], .95)})
             w += window_s
     return out
-
-
-def records_json(records: Sequence[Record]) -> List[Dict]:
-    return [asdict(r) for r in records]
 
 
 def engine_executor(load_timeout_s: float = 240):

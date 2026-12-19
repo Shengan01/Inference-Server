@@ -1,6 +1,7 @@
 # Spec: Autonomic Inference Server
 
-Status: **Phase 0 draft, awaiting approval.** No code has been changed.
+Status: **implemented.** This is the design written before the rebuild, updated with what was decided
+along the way. "Phase" refers to the order the work was done in; the results are in [CLAIMS.md](CLAIMS.md).
 Branch: `feat/autonomic-control-loop` (from `main` at `421f155`).
 
 ## 1. Objective
@@ -120,7 +121,7 @@ by an image migration. B becomes worth it if Phase 3 needs compressed-tensors, o
 shows the newer backend exports all five signals natively. If B wins, the wrapper is deleted and
 the metric names stay the same (`vllm:*`).
 
-## 5. Control loop (Phase 2 baseline: rules)
+## 5. Control loop
 
 - **SLO (explicit, configurable):** p95 TTFT ≤ 1.0 s and p95 TPOT ≤ 50 ms over a 30 s window,
   computed from the histograms. The defaults are placeholders until the Phase 2 calibration run.
@@ -160,7 +161,7 @@ The reload sequence, with each step checked:
 7. On any failure: restore the LKG files, load, verify again. Report `success: false`, the stage
    that failed, whether rollback succeeded, and total downtime.
 
-**Reload under load (measured in Phase 2):** Triton drains an unloading model, so the old engine first
+**Reload under load (measured):** Triton drains an unloading model, so the old engine first
 finishes its queued requests. In the closed-loop run (`results/closed_loop_on_seqs8_rate14.0.json`) the
 unload took 31.4 s with ~260 requests queued at `max_num_seqs=8`, and the whole change 39.8 s; the 505
 requests that arrived meanwhile got HTTP 404. A policy change therefore waits for the drain (up to
@@ -200,7 +201,7 @@ tokens per request:
 - It also exhausted Docker's default limit of 1024 open files in the engine container (one per open
   stream), which floods the log with `accept()` errors; the harness now sets 65536.
 
-### Traffic experiment (Phase 4)
+### Traffic experiment
 
 `scripts/traffic_experiment.py` (`results/traffic/`): the engine starts at `max_num_seqs` 8; open-loop
 Poisson load, 60 s at 4 rps, 240 s at 16 rps, 60 s at 4 rps, 128 streamed output tokens per request;
@@ -228,7 +229,7 @@ was dropped by the user's decision (14 Dec 2026); the project shows the agent ad
   is agreement on the training data, not an independent test. The rules policy stays the default.
 
 
-## 8. Model pipeline (Phase 3)
+## 8. Model pipeline
 
 One command, `scripts/pipeline.sh all`, running steps that each can be rerun on their own:
 `train` (Unsloth QLoRA on the 4-bit base, seed fixed, loss on the answer only, config in
@@ -290,7 +291,7 @@ Two things this table does not show on its own:
   answers did not change at all. Batching with the Marlin kernel is the likely cause; it was not
   investigated further.
 
-## 9. Security (Phase 1)
+## 9. Security
 
 - **Control API (REST + MCP):** bearer tokens from the `agent-tokens` Secret, compared in constant
   time. Open: `GET /health`, `GET /metrics/config` (config gauges, no secrets). Read token:
@@ -307,27 +308,3 @@ Two things this table does not show on its own:
   its own login and stays reachable from any namespace.
 - Tests: unauthenticated and wrong-token requests get 401 or 403 on every control route, the MCP
   protocol test included.
-
-## 10. Open questions for you
-
-1. **Signals:** approve A (wrapper on 24.06) now, with a B spike in Phase 3?
-2. **SLO defaults** (p95 TTFT ≤ 1 s, p95 TPOT ≤ 50 ms): acceptable starting points, or do you have
-   a product target?
-3. **Testing on the cluster:** ArgoCD self-heals `main` into `inference-monitoring`. For branch work
-   I propose a separate namespace `inference-dev`, deployed by `kubectl apply -k` from a new
-   overlay that Argo does not manage. Since there is one GPU, the Argo-managed Triton must be
-   scaled to 0 meanwhile, which needs auto-sync paused on that Application. May I pause it while
-   testing and restore it afterwards, or should I test only with Docker (as in Phase 0)?
-4. **Decision LLM:** run it on **CPU** (Ollama is already pulled; `qwen2.5:3b` Q4 with `num_gpu=0`,
-   a few seconds per decision at a 30 s or longer loop period), or give it a fixed GPU budget?
-   I recommend CPU: zero OOM risk, and its latency is measured and reported.
-5. **docs/:** is the Polish coursework already submitted? Until you answer, I will not touch `docs/`.
-6. **Scope:** keep Qwen2-0.5B throughout, or allow a larger Qwen if §7 options 1 and 2 show no crossover?
-
-## 11. Boundaries
-
-- Always: work on this branch; run unit tests before each commit; label mock numbers as mock;
-  report reload downtime; check claims against the current Triton and vLLM docs.
-- Ask first: push, PR, merge; pausing ArgoCD; image upgrade; new heavy dependencies; any change in `docs/`.
-- Never: push or merge to `main` without approval; commit weights, adapters, tokens, `.venv`,
-  `resume.tex` or the private interview notes; present mock or simulated numbers as performance.

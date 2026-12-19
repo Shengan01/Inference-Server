@@ -15,7 +15,7 @@ import re
 import time
 from collections import deque
 from dataclasses import asdict, dataclass, field
-from typing import Deque, Dict, List, Optional
+from typing import Deque, Dict, Optional
 
 import httpx
 
@@ -143,10 +143,6 @@ class Observation:
 
     def to_dict(self) -> dict:
         return asdict(self)
-
-    def missing(self) -> List[str]:
-        return [k for k in ("ttft_p95_s", "tpot_p95_s", "requests_running", "requests_waiting", "kv_cache_usage")
-                if getattr(self, k) is None]
 
 
 class Monitor:

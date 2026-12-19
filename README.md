@@ -321,12 +321,8 @@ The cluster path was not re-run for the measurements in this README; they come f
 │   ├── llm_decision_latency.py  # LLM decisions on recorded states
 │   └── eval_sentiment.py        # held-out evaluation through Triton
 ├── tests/                       # unit (mock Triton), engine/ and faults/ (real GPU)
-├── results/                     # measured results (JSON), referenced from CLAIMS.md
-└── docs/                        # university coursework (Polish), describes the earlier system
+└── results/                     # measured results (JSON), referenced from CLAIMS.md
 ```
-
-`docs/` describes the system before this work (client-triggered reconfiguration) and was left
-unchanged.
 
 ## License
 

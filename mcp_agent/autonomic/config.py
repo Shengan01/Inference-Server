@@ -14,7 +14,7 @@ import tempfile
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
-# Hard safety bounds of the executor. Policies use narrower bounds (guardrails, Phase 2).
+# Hard safety bounds of the executor. Policies use narrower bounds (see guardrails.py).
 SEQS_MIN, SEQS_MAX = 1, 1024
 GPU_UTIL_MIN, GPU_UTIL_MAX = 0.10, 0.90
 

@@ -13,7 +13,7 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
-# Latency SLO (p95 over WINDOW). Placeholders until calibrated in Phase 2.
+# Latency SLO (p95 over WINDOW).
 TTFT_SLO_S = float(os.getenv("SLO_TTFT_P95_S", "1.0"))
 TPOT_SLO_S = float(os.getenv("SLO_TPOT_P95_S", "0.05"))
 WINDOW = os.getenv("SIGNAL_WINDOW", "30s")

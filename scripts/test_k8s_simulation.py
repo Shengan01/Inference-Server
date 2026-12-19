@@ -236,7 +236,7 @@ async def main():
 
     # 0. Przywrocenie stanu bazowego, zeby test byl powtarzalny.
     if RESET_SEQS > 0:
-        # Ustaw max_num_seqs przez agenta (zweryfikowany hot-reload) i poczekaj na model.
+        # Set max_num_seqs through the agent (verified reload) and wait for the model.
         async with httpx.AsyncClient() as client:
             try:
                 resp = await client.post(f"{MCP_AGENT_URL}/reconfigure/dynamic",
@@ -252,9 +252,9 @@ async def main():
         try:
             resp = await client.get(f"{TRITON_URL}/v2/health/ready", timeout=5.0)
             if resp.status_code != 200:
-                print(f"[ERROR] Triton nie jest gotowy ({resp.status_code}). Upewnij sie, ze port-forward dziala.")
+                print(f"[ERROR] Triton is not ready ({resp.status_code}). Check that the port-forward is running.")
                 sys.exit(1)
-            print("[OK] Triton Server jest gotowy.")
+            print("[OK] Triton is ready.")
         except Exception as e:
             print(f"[ERROR] Nie mozna polaczyc sie z Tritonem ({TRITON_URL}): {e}")
             print("Wskazowka: uruchom 'kubectl port-forward -n inference-monitoring svc/triton-service 8000:8000'")
@@ -280,7 +280,7 @@ async def main():
     # Faza 3: Interwencja Agenta SRE (The Resolution)
     reconfigured = await trigger_reconfiguration("aggressive")
     if not await wait_model_ready():
-        print("[WARN] model nie jest gotowy po rekonfiguracji")
+        print("[WARN] model not ready after the reconfiguration")
     res3 = await run_traffic_phase("3. THE RESOLUTION (Po rekonfiguracji klastra)", target_rps=STORM_RPS, duration_s=15)
     snap3 = await triton_counters()
     res3.server_avg_latency_ms = server_avg_ms(snap2, snap3)
@@ -293,7 +293,7 @@ async def main():
     # Podsumowanie
     print("\n==========================================================")
     print("PODSUMOWANIE REALIZACJI PROCEDURY TESTOWEJ")
-    print(f"(opoznienie porownywane w kryteriach: zrodlo = {LATENCY_SOURCE})")
+    print(f"(latency used in the criteria comes from: {LATENCY_SOURCE})")
     print("==========================================================")
     print(f"{'Faza testu':<38} | {'RPS':<5} | {'Serwer sr.':<12} | {'Klient sr.':<12} | {'Klient P95':<12} | {'Sukces':<7}")
     print("-" * 100)
@@ -301,7 +301,7 @@ async def main():
         print(f"{r.phase_name[:38]:<38} | {r.target_rps:<5} | {r.server_avg_latency_ms:>8.2f} ms | {r.avg_latency_ms:>8.2f} ms | {r.p95_latency_ms:>8.2f} ms | {r.successful_requests}/{r.requests_sent}")
     print("==========================================================")
 
-    # Kryteria PASS/FAIL (zgodne z procedura testowa w docs/)
+    # PASS/FAIL criteria
     checks = {
         "baseline_success_rate>=95%": res1.requests_sent > 0 and res1.successful_requests / res1.requests_sent >= 0.95,
         "reconfigure_endpoint_200": reconfigured,

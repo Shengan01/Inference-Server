@@ -18,7 +18,7 @@
 #   summary  key numbers from this run
 #
 # Each run writes its logs and measurements to logs/run_all/<time>/; the committed results/ are not touched.
-# Stops at the first failing stage. Nothing here pushes, deploys to a cluster or touches docs/.
+# Stops at the first failing stage. Nothing here pushes or deploys to a cluster.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

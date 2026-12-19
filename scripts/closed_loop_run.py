@@ -9,8 +9,8 @@ during a reload, are counted against the run.
     .venv-agent/bin/python scripts/closed_loop_run.py --mode dry-run --start-seqs 8 --rate 6 --duration 360
     .venv-agent/bin/python scripts/closed_loop_run.py --mode on      --start-seqs 8 --rate 6 --duration 360
 
-This shows that the loop closes (observe, decide, act, verify) on a real engine. It is not the policy
-comparison of Phase 4, which needs repetitions and the best static setting as the baseline.
+This shows that the loop closes (observe, decide, act, verify) on a real engine. It is not a policy
+comparison, which would need repetitions and the best static setting as the baseline.
 """
 
 import argparse
